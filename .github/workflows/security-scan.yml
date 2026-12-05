@@ -1,0 +1,118 @@
+# CYBEROOT security pipeline: secrets, SAST, dependency and container vulnerability scanning.
+# Evidence for ISO 27001 A.8.8 / A.8.25-A.8.29 and SOC 2 CC7.1 / CC8.1.
+name: Security scan
+
+on:
+  push:
+    branches: ["master", "claude/**"]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"   # weekly, catches newly published CVEs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir /repo --redact --no-banner --exit-code 1
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Semgrep
+        run: |
+          pip install --quiet semgrep
+          semgrep scan --config p/django --config p/python --config p/secrets \
+            --config p/dockerfile --sarif --output semgrep.sarif web docker || true
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  dependencies:
+    name: Python dependency audit (pip-audit)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [web, celery]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: pip-audit
+        run: |
+          pip install --quiet pip-audit
+          python .github/scripts/pyproject_to_requirements.py docker/${{ matrix.component }}/pyproject.toml > req.txt
+          pip-audit --disable-pip --no-deps -r req.txt --format markdown --output audit.md || echo "VULNS=1" >> "$GITHUB_ENV"
+          cat audit.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Report status
+        if: env.VULNS == '1'
+        run: echo "::warning::Vulnerable Python dependencies found in ${{ matrix.component }} - see job summary"
+
+  iac:
+    name: Dockerfile and compose misconfiguration (Trivy)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: docker
+          format: sarif
+          output: trivy-config.sarif
+          severity: HIGH,CRITICAL
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+  images:
+    name: Container image CVEs (Trivy)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [web, celery, proxy, postgres, redis]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve image
+        run: echo "IMAGE=ghcr.io/security-tools-alliance/rengine-ng:rengine-${{ matrix.image }}-v$(cat web/reNgine/version.txt)" >> "$GITHUB_ENV"
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: sarif
+          output: trivy-${{ matrix.image }}.sarif
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-${{ matrix.image }}.sarif
+          category: trivy-image-${{ matrix.image }}

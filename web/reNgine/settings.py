@@ -55,6 +55,15 @@ DEFAULT_GET_LLM_REPORT = env.bool('DEFAULT_GET_LLM_REPORT', default=True)
 ALLOWED_HOSTS = ['*']
 SECRET_KEY = first_run(SECRET_FILE, BASE_DIR)
 
+# CYBEROOT hardening: the UI is only reachable through the TLS proxy, so
+# session and CSRF cookies must never travel over plain HTTP.
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_AGE = env.int('SESSION_COOKIE_AGE', default=8 * 60 * 60)
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 # Databases
 DATABASES = {
     'default': {
@@ -183,6 +192,7 @@ STATICFILES_DIRS = [
 
 LOGIN_REQUIRED_IGNORE_VIEW_NAMES = [
     'login',
+    'auth_check',
 ]
 
 LOGIN_URL = 'login'

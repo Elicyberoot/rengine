@@ -7,7 +7,7 @@ from django.urls import include, path
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 from rest_framework import permissions
-from .common_views import permission_denied, page_not_found
+from .common_views import auth_check, permission_denied, page_not_found
 
 schema_view = get_schema_view(
    openapi.Info(
@@ -58,6 +58,10 @@ urlpatterns = [
         'permission_denied/',
         permission_denied,
         name='permission_denied'),
+    path(
+        'auth-check/',
+        auth_check,
+        name='auth_check'),
     path(
         'page_not_found/',
         page_not_found,
