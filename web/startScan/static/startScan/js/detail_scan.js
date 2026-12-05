@@ -7,7 +7,6 @@ function get_ips_from_port(port_number, history_id){
 }
 
 function get_ports_for_ip(ip, history_id){
-	console.log(ip, history_id);
 	document.getElementById("detailScanModalLabel").innerHTML='Open Ports identified for ' + ip;
 	var port_badge = '';
 	fetch('../ip/ports/'+ip+'/'+history_id+'/')
@@ -42,11 +41,9 @@ function render_ips(data)
 }
 
 
-function get_endpoints(project, scan_history_id=null, domain_id=null, gf_tags=null){
-	var is_endpoint_grouping = false;
-	var endpoint_grouping_col = 6;
+function get_endpoints(endpoint_endpoint_url, endpoint_subdomain_url, project, scan_history_id=null, domain_id=null, gf_tags=null){
 
-	var lookup_url = '/api/listEndpoints/?format=datatables&project=' + project;
+    let lookup_url = endpoint_endpoint_url + '?format=datatables&project=' + project;
 
 	if (scan_history_id) {
 		lookup_url += `&scan_history=${scan_history_id}`;
@@ -58,21 +55,275 @@ function get_endpoints(project, scan_history_id=null, domain_id=null, gf_tags=nu
 	if (gf_tags){
 		lookup_url += `&gf_tag=${gf_tags}`
 	}
-	var endpoint_datatable_columns = [
-		{'data': 'id'},
-		{'data': 'http_url'},
-		{'data': 'http_status'},
-		{'data': 'page_title'},
-		{'data': 'matched_gf_patterns'},
-		{'data': 'content_type'},
-		{'data': 'content_length', 'searchable': false},
-		{'data': 'techs'},
-		{'data': 'webserver'},
-		{'data': 'response_time', 'searchable': false},
-	];
-	var endpoint_table = $('#endpoint_results').DataTable({
+    // Ensure columns count matches thead
+    const endpoint_datatable_columns = [
+        { 'data': 'id', 'title': 'ID', 'defaultContent': '', 'visible': false, 'searchable': false, 'className': 'endpoint-id-col dt-col-hidden' },
+        { 
+            'data': 'http_url', 'title': 'HTTP URL', 'defaultContent': '',
+            'render': function ( data, type, row ) {
+                let tech_badge = '';
+                let web_server = '';
+                if (row['techs']){
+                    tech_badge = `</br>` + parse_technology(endpoint_subdomain_url, row['techs'], "primary", true, false, true);
+                }
+
+                if (row['webserver']) {
+                    web_server = `<span class='m-1 badge badge-soft-info' data-toggle="tooltip" data-placement="top" title="Web Server">${row['webserver']}</span>`;
+                }
+
+                const url = split_into_lines(data, 70);
+                const action_icons = `
+                <div class="float-left subdomain-table-action-icons mt-2">
+                <span class="m-1">
+                <a href="javascript:;" data-clipboard-action="copy" class="badge-link text-primary copyable text-primary" data-toggle="tooltip" data-placement="top" title="Copy Url!" data-clipboard-target="#url-${row['id']}" id="#url-${row['id']}" onclick="setTooltip(this.id, 'Copied!')">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="feather feather-copy"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
+                </a>
+                </div>
+                `;
+                tech_badge += web_server;
+
+                return `<div class="clipboard copy-txt">` + "<a href='"+ data +`' id="url-${escapeHtml(row['id'])}" target='_blank' class='text-primary'>`+ url +"</a>" + tech_badge + "<br>" + action_icons ;
+            }
+        },
+        { 
+            'data': 'http_status', 'title': 'Status', 'defaultContent': '',
+            'render': function ( data, type, row ) {
+                if (data) {
+                    return get_http_status_badge(data);
+                }
+                return '';
+            }
+        },
+        { 'data': 'page_title', 'title': 'Page Title', 'defaultContent': '', 'render': function ( data ) { return htmlEncode(data); } },
+        { 'data': 'matched_gf_patterns', 'title': 'Tags', 'defaultContent': '', 'render': function ( data ) { return data ? parse_comma_values_into_span(data, "danger", outline=true) : ""; } },
+        { 'data': 'content_type', 'title': 'Content Type', 'defaultContent': '' },
+        { 'data': 'content_length', 'title': 'Content Length', 'searchable': false, 'defaultContent': '' },
+        { 'data': 'techs', 'title': 'Technology', 'defaultContent': '', 'visible': false, 'className': 'dt-col-hidden' },
+        { 'data': 'webserver', 'title': 'Webserver', 'defaultContent': '', 'visible': false, 'className': 'dt-col-hidden', 'render': function ( data ) { return data ? parse_comma_values_into_span(data, "info") : ""; } },
+        { 'data': 'response_time', 'title': 'Response time', 'searchable': false, 'defaultContent': '', 'render': function ( data ) { return data ? get_response_time_text(data) : ""; } },
+        { 
+            'data': 'screenshot_path', 'title': 'Screenshot', 
+            'searchable': false,
+            'defaultContent': '',
+            'render': function(data, type, row) {
+					try {
+						const url = new URL(row['http_url']);
+						const port = url.port || (url.protocol === 'https:' ? 443 : 80);
+					const subdomain_id = row['subdomain_id'] || null;
+					const scan_id = row['scan_history_id'] || null;
+					const domain_id = row['target_domain_id'] || null;
+					const subdomain_name = row['subdomain_name'] || url.hostname;
+						
+						if (subdomain_id) {
+							const cellId = `screenshot-cell-${row['id']}`;
+							setTimeout(async () => {
+								try {
+									const screenshotHtml = await getScreenshotThumbnail(
+										subdomain_id, 
+										subdomain_name, 
+										port, 
+										scan_id, 
+										domain_id
+									);
+									const cell = document.getElementById(cellId);
+									if (cell) {
+										cell.innerHTML = screenshotHtml;
+									}
+								} catch (error) {
+									console.error('Error loading screenshot:', error);
+									const cell = document.getElementById(cellId);
+									if (cell) {
+										cell.innerHTML = '-';
+									}
+								}
+							}, 0);
+							
+							return `<div id="${cellId}">Loading...</div>`;
+						}
+						
+						if (data && data.length > 0) {
+                        // Generate unique identifier for this image element
+                        const imageId = `screenshot-${Math.random().toString(36).substr(2, 9)}`;
+                        
+                        // Create secure image element with data attributes instead of inline handlers
+                        const imgHtml = `<img id="${imageId}" 
+                                     src="/media/${escapeHtml(data)}" 
+                                     class="screenshot-thumbnail" 
+                                     style="width: 100px; height: 75px; object-fit: cover; cursor: pointer; border: 1px solid #ddd; border-radius: 3px;" 
+                                     data-screenshot-path="${escapeHtml(data)}"
+                                     data-http-url="${escapeHtml(row['http_url'] || '')}"
+                                     data-subdomain-id="${escapeHtml(subdomain_id || '')}"
+                                     data-subdomain-name="${escapeHtml(subdomain_name || '')}"
+                                     data-port="${escapeHtml(port || '')}"
+                                     data-scan-id="${escapeHtml(scan_id || '')}"
+                                     data-domain-id="${escapeHtml(domain_id || '')}"
+                                     title="Click to view full screenshot"
+                                     onerror="this.style.display='none'">`;
+                        
+                        // Add secure event listeners after DOM insertion
+                        setTimeout(() => {
+                            const imgElement = document.getElementById(imageId);
+                            if (imgElement) {
+                                // Add hover events
+                                imgElement.addEventListener('mouseover', function() {
+                                    showScreenshotPreview(this, this.dataset.screenshotPath, this.dataset.httpUrl);
+                                });
+                                imgElement.addEventListener('mouseout', hideScreenshotPreview);
+                                
+                                // Add click event
+                                imgElement.addEventListener('click', function() {
+                                    const subdomainId = this.dataset.subdomainId;
+                                    if (subdomainId) {
+                                        show_port_screenshots(
+                                            parseInt(subdomainId) || null,
+                                            this.dataset.subdomainName,
+                                            parseInt(this.dataset.port) || null,
+                                            parseInt(this.dataset.scanId) || null,
+                                            parseInt(this.dataset.domainId) || null
+                                        );
+                                    } else {
+                                        showScreenshotImageModal(this.dataset.screenshotPath, this.dataset.httpUrl);
+                                    }
+                                });
+                            }
+                        }, 0);
+                        
+                        return imgHtml;
+						}
+						return '-';
+					} catch (error) {
+						console.error('Error processing screenshot:', error);
+						if (data && data.length > 0) {
+                        // Generate unique identifier for this fallback image element
+                        const fallbackImageId = `screenshot-fallback-${Math.random().toString(36).substr(2, 9)}`;
+                        
+                        // Extract port safely
+                        let extractedPort;
+                        try {
+                            const url = new URL(row['http_url'] || 'http://x');
+                            extractedPort = url.port || (url.protocol === 'https:' ? 443 : 80);
+                        } catch (urlError) {
+                            extractedPort = 80; // Default fallback
+                        }
+                        
+                        // Create secure fallback image element with data attributes
+                        const fallbackImgHtml = `<img id="${fallbackImageId}" 
+                                     src="/media/${escapeHtml(data)}" 
+                                     class="screenshot-thumbnail" 
+                                     style="width: 100px; height: 75px; object-fit: cover; cursor: pointer; border: 1px solid #ddd; border-radius: 3px;" 
+                                     data-screenshot-path="${escapeHtml(data)}"
+                                     data-http-url="${escapeHtml(row['http_url'] || '')}"
+                                     data-subdomain-id="${escapeHtml((row && row['subdomain_id']) || '')}"
+                                     data-subdomain-name="${escapeHtml((row && row['subdomain_name']) || '')}"
+                                     data-port="${escapeHtml(extractedPort || '')}"
+                                     data-scan-id="${escapeHtml((row && row['scan_history_id']) || '')}"
+                                     data-domain-id="${escapeHtml((row && row['target_domain_id']) || '')}"
+                                     title="Click to view full screenshot"
+                                     onerror="this.style.display='none'">`;
+                        
+                        // Add secure event listeners after DOM insertion for fallback image
+                        setTimeout(() => {
+                            const fallbackImgElement = document.getElementById(fallbackImageId);
+                            if (fallbackImgElement) {
+                                // Add hover events
+                                fallbackImgElement.addEventListener('mouseover', function() {
+                                    showScreenshotPreview(this, this.dataset.screenshotPath, this.dataset.httpUrl);
+                                });
+                                fallbackImgElement.addEventListener('mouseout', hideScreenshotPreview);
+                                
+                                // Add click event
+                                fallbackImgElement.addEventListener('click', function() {
+                                    const subdomainId = this.dataset.subdomainId;
+                                    if (subdomainId) {
+                                        show_port_screenshots(
+                                            parseInt(subdomainId) || null,
+                                            this.dataset.subdomainName,
+                                            parseInt(this.dataset.port) || null,
+                                            parseInt(this.dataset.scanId) || null,
+                                            parseInt(this.dataset.domainId) || null
+                                        );
+                                    } else {
+                                        showScreenshotImageModal(this.dataset.screenshotPath, this.dataset.httpUrl);
+                                    }
+                                });
+                            }
+                        }, 0);
+                        
+                        return fallbackImgHtml;
+						}
+						return '-';
+					}
+				}
+        }
+    ];
+    // If already initialized, destroy cleanly to avoid index drift
+    if ($.fn.DataTable.isDataTable('#endpoint_results')) {
+        const existing = $('#endpoint_results').DataTable();
+        existing.destroy();
+    }
+    // Dynamically generate thead based on column definitions to prevent mismatches
+    function generateTableHead(tableId, columns) {
+        const table = document.getElementById(tableId);
+        if (!table) { return; }
+        const thead = document.createElement('thead');
+        const tr = document.createElement('tr');
+        columns.forEach(function(col) {
+            const th = document.createElement('th');
+            th.textContent = col.title || col.data || '';
+            if (col.visible === false) {
+                th.style.display = 'none';
+                if (col.className) {
+                    th.className = col.className;
+                }
+            } else if (col.className) {
+                th.className = col.className;
+            }
+            tr.appendChild(th);
+        });
+        thead.appendChild(tr);
+        const oldThead = table.querySelector('thead');
+        if (oldThead) {
+            table.removeChild(oldThead);
+        }
+        table.insertBefore(thead, table.firstChild);
+        const tbody = table.querySelector('tbody');
+        if (!tbody) {
+            table.appendChild(document.createElement('tbody'));
+        }
+    }
+
+    generateTableHead('endpoint_results', endpoint_datatable_columns);
+
+    // Precompute indices by data name to avoid hard-coded numbers
+    const colIndexMap = {
+        http_status: get_datatable_col_index('http_status', endpoint_datatable_columns),
+        page_title: get_datatable_col_index('page_title', endpoint_datatable_columns),
+        matched_gf_patterns: get_datatable_col_index('matched_gf_patterns', endpoint_datatable_columns),
+        content_type: get_datatable_col_index('content_type', endpoint_datatable_columns),
+        content_length: get_datatable_col_index('content_length', endpoint_datatable_columns),
+        response_time: get_datatable_col_index('response_time', endpoint_datatable_columns),
+    };
+
+    // Validate indices; replace -1 with null to avoid runtime issues
+    Object.entries(colIndexMap).forEach(([key, value]) => {
+        if (value === -1) {
+            console.warn(`Column "${key}" not found in endpoint_datatable_columns. Some DataTable features may not work as expected.`);
+            colIndexMap[key] = null;
+        }
+    });
+
+    // Choose a safe default order column
+    const defaultOrderIndex = (
+        colIndexMap.content_length ??
+        colIndexMap.response_time ??
+        0
+    );
+
+    const endpoint_table = $('#endpoint_results').DataTable({
 		"destroy": true,
 		"processing": true,
+        "autoWidth": false,
+        "deferRender": true,
 		"oLanguage": {
 			"oPaginate": { "sPrevious": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-arrow-left"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>', "sNext": '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-arrow-right"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>' },
 			"sInfo": "Showing page _PAGE_ of _PAGES_",
@@ -94,95 +345,11 @@ function get_endpoints(project, scan_history_id=null, domain_id=null, gf_tags=nu
 				return group + ' (' + rows.count() + ' Endpoints)';
 			}
 		},
-		"order": [[ 6, "desc" ]],
-		"columns": endpoint_datatable_columns,
-		"columnDefs": [
-			{
-				"targets": [ 0 ],
-				"visible": false,
-				"searchable": false,
-			},
-			{
-				"targets": [ 7, 8 ],
-				"visible": false,
-				"searchable": true,
-			},
-			{
-				"render": function ( data, type, row ) {
-					var tech_badge = '';
-					var web_server = '';
-					if (row['techs']){
-						tech_badge = `</br>` + parse_technology(row['techs'], "primary", outline=true);
-					}
-
-					if (row['webserver']) {
-						web_server = `<span class='m-1 badge badge-soft-info' data-toggle="tooltip" data-placement="top" title="Web Server">${row['webserver']}</span>`;
-					}
-
-					var url = split_into_lines(data, 70);
-					var action_icons = `
-					<div class="float-left subdomain-table-action-icons mt-2">
-					<span class="m-1">
-					<a href="javascript:;" data-clipboard-action="copy" class="badge-link text-primary copyable text-primary" data-toggle="tooltip" data-placement="top" title="Copy Url!" data-clipboard-target="#url-${row['id']}" id="#url-${row['id']}" onclick="setTooltip(this.id, 'Copied!')">
-					<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="feather feather-copy"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></span>
-					</a>
-					</div>
-					`;
-					tech_badge += web_server;
-
-					return `<div class="clipboard copy-txt">` + "<a href='"+ data +`' id="url-${row['id']}" target='_blank' class='text-primary'>`+ url +"</a>" + tech_badge + "<br>" + action_icons ;
-				},
-				"targets": 1,
-			},
-			{
-				"render": function ( data, type, row ) {
-					// display badge based on http status
-					// green for http status 2XX, orange for 3XX and warning for everything else
-					if (data) {
-						return get_http_status_badge(data);
-					}
-					return '';
-
-				},
-				"targets": 2,
-			},
-			{
-				"render": function ( data, type, row ) {
-					return htmlEncode(data);
-				},
-				"targets": 3,
-			},
-			{
-				"render": function ( data, type, row ) {
-					if (data){
-						return parse_comma_values_into_span(data, "info");
-					}
-					return "";
-				},
-				"targets": 8,
-			},
-			{
-				"render": function ( data, type, row ) {
-					if (data){
-						return parse_comma_values_into_span(data, "danger", outline=true);
-					}
-					return "";
-				},
-				"targets": 4,
-			},
-			{
-				"render": function ( data, type, row ) {
-					if (data){
-						return get_response_time_text(data);
-					}
-					return "";
-				},
-				"targets": 9,
-			},
-		],
+        "order": [[ defaultOrderIndex, "desc" ]],
+        "columns": endpoint_datatable_columns,
+        // No columnDefs with index targets to avoid index drift issues
 		"initComplete": function(settings, json) {
-			api = this.api();
-			endpoint_datatable_col_visibility(endpoint_table);
+			endpoint_datatable_col_visibility(endpoint_table, endpoint_datatable_columns);
 			$(".dtrg-group th:contains('No group')").remove();
 		},
 		"drawCallback": function () {
@@ -191,92 +358,59 @@ function get_endpoints(project, scan_history_id=null, domain_id=null, gf_tags=nu
 			$('.badge').tooltip({ template: '<div class="tooltip status" role="tooltip"><div class="arrow"></div><div class="tooltip-inner"></div></div>' })
 			$('.dtrg-group').remove();
 			$('.bs-tooltip').tooltip();
-			var clipboard = new Clipboard('.copyable');
+            const clipboard = new Clipboard('.copyable');
 			$('.bs-tooltip').tooltip();
 			clipboard.on('success', function(e) {
 				setTooltip(e.trigger, 'Copied!');
 				hideTooltip(e.trigger);
 			});
-			drawCallback_api = this.api();
 			setTimeout(function() {
 				$(".dtrg-group th:contains('No group')").remove();
 			}, 1);
 		}
 	});
 
-	var radioGroup = document.getElementsByName('grouping_endpoint_row');
-	radioGroup.forEach(function(radioButton) {
-	  radioButton.addEventListener('change', function() {
-	    if (this.checked) {
-	      var groupRows = document.querySelectorAll('tr.group');
-	      // Remove each group row
-				var col_index = get_datatable_col_index(this.value, endpoint_datatable_columns);
-				api.page.len(-1).draw();
-				api.order([col_index, 'asc']).draw();
-				endpoint_table.rowGroup().dataSrc(this.value);
+    $('input[name=grouping_endpoint_row]').off('change').on('change', function() {
+        if (this.checked) {
+                const col_index = get_datatable_col_index(this.value, endpoint_datatable_columns);
+            const api = $('#endpoint_results').DataTable();
+                api.page.len(-1).draw();
+                api.order([col_index, 'asc']).draw();
+            api.rowGroup().dataSrc(this.value);
 	      Snackbar.show({
 	        text: 'Endpoints grouped by ' + this.value,
 	        pos: 'top-right',
 	        duration: 2500
 	      });
 	    }
-	  });
 	});
 
-	$('#endpoint-search-button').click(function () {
-		endpoint_table.search($('#endpoints-search').val()).draw() ;
-	});
-	$('input[name=end_http_status_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(2).visible(true);
-		} else {
-			endpoint_table.column(2).visible(false);
-		}
-		window.localStorage.setItem('end_http_status_filter_checkbox', $(this).is(':checked'));
-	});
-	$('input[name=end_page_title_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(3).visible(true);
-		} else {
-			endpoint_table.column(3).visible(false);
-		}
-		window.localStorage.setItem('end_page_title_filter_checkbox', $(this).is(':checked'));
-	});
-	$('input[name=end_tags_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(4).visible(true);
-		} else {
-			endpoint_table.column(4).visible(false);
-		}
-		window.localStorage.setItem('end_tags_filter_checkbox', $(this).is(':checked'));
-	});
-	$('input[name=end_content_type_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(5).visible(true);
-		} else {
-			endpoint_table.column(5).visible(false);
-		}
-		window.localStorage.setItem('end_content_type_filter_checkbox', $(this).is(':checked'));
-	});
-	$('input[name=end_content_length_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(6).visible(true);
-		} else {
-			endpoint_table.column(6).visible(false);
-		}
-		window.localStorage.setItem('end_content_length_filter_checkbox', $(this).is(':checked'));
-	});
-	$('input[name=end_response_time_filter_checkbox]').change(function() {
-		if ($(this).is(':checked')) {
-			endpoint_table.column(9).visible(true);
-		} else {
-			endpoint_table.column(9).visible(false);
-		}
-		window.localStorage.setItem('end_response_time_filter_checkbox', $(this).is(':checked'));
-	});
+    $('#endpoint-search-button').off('click').on('click', function () {
+        endpoint_table.search($('#endpoints-search').val()).draw() ;
+    });
+
+    const filterBindings = [
+        { checkbox: 'end_http_status_filter_checkbox', column: 'http_status' },
+        { checkbox: 'end_page_title_filter_checkbox', column: 'page_title' },
+        { checkbox: 'end_tags_filter_checkbox', column: 'matched_gf_patterns' },
+        { checkbox: 'end_content_type_filter_checkbox', column: 'content_type' },
+        { checkbox: 'end_content_length_filter_checkbox', column: 'content_length' },
+        { checkbox: 'end_response_time_filter_checkbox', column: 'response_time' },
+        { checkbox: 'end_screenshot_filter_checkbox', column: 'screenshot_path' },
+    ];
+    filterBindings.forEach(binding => {
+        const selector = `input[name=${binding.checkbox}]`;
+        $(selector).off('change').on('change', function() {
+            const idx = get_datatable_col_index(binding.column, endpoint_datatable_columns);
+            if (idx > -1) {
+                endpoint_table.column(idx).visible($(this).is(':checked'));
+            }
+            window.localStorage.setItem(binding.checkbox, $(this).is(':checked'));
+        });
+    });
 }
 
-function get_subdomain_changes(scan_history_id){
+function get_subdomain_changes(endpoint, scan_history_id){
 	$('#table-subdomain-changes').DataTable({
 		"drawCallback": function(settings, start, end, max, total, pre) {
 			if (this.fnSettings().fnRecordsTotal() > 0) {
@@ -304,7 +438,7 @@ function get_subdomain_changes(scan_history_id){
 		"destroy": true,
 		"stripeClasses": [],
 		'serverSide': true,
-		"ajax": `/api/listSubdomainChanges/?scan_id=${scan_history_id}&format=datatables`,
+		"ajax": `${endpoint}?scan_id=${scan_history_id}&format=datatables`,
 		"order": [[ 3, "desc" ]],
 		"columns": [
 			{'data': 'name'},
@@ -403,7 +537,7 @@ function get_subdomain_changes(scan_history_id){
 	});
 }
 
-function get_endpoint_changes(scan_history_id){
+function get_endpoint_changes(endpoint, scan_history_id){
 	$('#table-endpoint-changes').DataTable({
 		"drawCallback": function(settings, start, end, max, total, pre) {
 			if (this.fnSettings().fnRecordsTotal() > 0) {
@@ -430,7 +564,7 @@ function get_endpoint_changes(scan_history_id){
 		"destroy": true,
 		"stripeClasses": [],
 		'serverSide': true,
-		"ajax": `/api/listEndPointChanges/?scan_id=${scan_history_id}&format=datatables`,
+		"ajax": `${endpoint}?scan_id=${scan_history_id}&format=datatables`,
 		"order": [[ 3, "desc" ]],
 		"columns": [
 			{'data': 'http_url'},
@@ -448,15 +582,6 @@ function get_endpoint_changes(scan_history_id){
 					return "<a href='"+data+"' target='_blank' class='text-primary'>"+url+"</a>";
 				},
 				"targets": 0
-			},
-			{
-				"render": function ( data, type, row ) {
-					if (data){
-						return htmlEncode(data);
-					}
-					return "";
-				},
-				"targets": 1,
 			},
 			{
 				"render": function ( data, type, row ) {
@@ -506,7 +631,7 @@ function get_osint_users(scan_id){
 	});
 }
 
-function get_screenshot(scan_id){
+function get_screenshot(endpoint, scan_id){
 	var port_array = [];
 	var service_array = [];
 	var tech_array = [];
@@ -518,7 +643,8 @@ function get_screenshot(scan_id){
 	gridzyElement.setAttribute('data-gridzy-desiredwidth', 350);
 	gridzyElement.setAttribute('data-gridzySearchField', "#screenshot-search");
 	var interesting_badge = `<span class="m-1 float-end badge  badge-soft-danger">Interesting</span>`;
-	$.getJSON(`/api/listSubdomains/?scan_id=${scan_id}&no_page&only_screenshot`, function(data) {
+	// Use the screenshots API endpoint
+	$.getJSON(`${endpoint}?scan_id=${scan_id}`, function(data) {
 		$("#screenshot-loader").remove();
 		$("#filter-screenshot").show();
 		for (var subdomain in data) {
@@ -558,7 +684,7 @@ function get_screenshot(scan_id){
 			else if (data[subdomain]['http_status'] >=300 && data[subdomain]['http_status'] < 400){
 				http_status_badge = 'warning';
 			}
-			page_title = data[subdomain]['page_title'] ? htmlEncode(data[subdomain]['page_title']) + '</br>': '' ;
+			page_title = data[subdomain]['page_title'] ? data[subdomain]['page_title'] + '</br>': '' ;
 			subdomain_link = data[subdomain]['http_url'] ? `<a href="${data[subdomain]['http_url']}" target="_blank">${data[subdomain]['name']}</a>` : `<a href="https://${data[subdomain]['name']}" target="_blank">${data[subdomain]['name']}</a>`
 			http_status = data[subdomain]['http_status'] ? `<span class="m-1 float-end badge  badge-soft-${http_status_badge}">${data[subdomain]['http_status']}</span>` : '';
 			figcaption.innerHTML = data[subdomain]['is_interesting'] ? page_title + subdomain_link + interesting_badge + http_status : page_title + subdomain_link + http_status;
@@ -718,10 +844,8 @@ function get_screenshot(scan_id){
 		var gridzyInstance = document.querySelector('.gridzySkinBlank').gridzy;
 		$('#http_select_filter, #ips_select_filter, #services_select_filter, #ports_select_filter, #tech_select_filter').on('change', function() {
 			values = $(this).val();
-			console.log(values);
 			if(values.length && this.id == 'ips_select_filter'){
 				var replaces_str = values.map(function(values){return values.replace(/(?<=\..*)\./g, '_');});
-				console.log(replaces_str);
 				gridzyInstance.setOptions({
 					filter: replaces_str
 				});
@@ -832,6 +956,8 @@ function get_dorks(scan_id){
 			return
 		}
 		// unhide div
+		$("#dork_type_vertical_tablist").empty();
+		$("#dork_tab_content").empty();
 		$("#dorking_result_card").show();
 		var is_first = true;
 		for (var val in data['dorks']){
@@ -872,14 +998,14 @@ function get_dorks(scan_id){
 
 function get_dork_details(dork_type, scan_id){
 	// render tab modal
-	$('.modal-title').html('Dorking Results in category: <b>' + dork_type + '</b>');
+	$('#modal_dialog .modal-title').html('Dorking Results in category: <b>' + dork_type + '</b>');
 	$('#modal_dialog').modal('show');
-	$('.modal-text').empty(); $('#modal-footer').empty();
-	$('.modal-text').append(`<div class='outer-div' id="modal-loader"><span class="inner-div spinner-border text-primary align-self-center loader-sm"></span></div>`);
+	$('#modal_dialog .modal-text').empty(); $('#modal_dialog .modal-footer').empty();
+	$('#modal_dialog .modal-text').append(`<div class='outer-div' id="modal-loader"><span class="inner-div spinner-border text-primary align-self-center loader-sm"></span></div>`);
 	$.getJSON(`/api/queryDorks/?scan_id=${scan_id}&type=${dork_type}&format=json`, function(data) {
-		$('#modal-loader').empty();
-		$('#modal-content').append(`<b>${data['dorks'].length} results found in this dork category.</b>`);
-		$('#modal-content').append(`<ul id="dork-detail-modal-ul"></ul>`);
+		$('#modal_dialog #modal-loader').empty();
+		$('#modal_dialog .modal-text').append(`<b>${data['dorks'].length} results found in this dork category.</b>`);
+		$('#modal_dialog .modal-text').append(`<ul id="dork-detail-modal-ul"></ul>`);
 		for (dork in data['dorks']){
 			dork_obj = data['dorks'][dork];
 			$("#dork-detail-modal-ul").append(`<li><a href="${dork_obj['url']}" target="_blank" class="text-primary">${dork_obj['description']}</a></li>`);
@@ -888,8 +1014,8 @@ function get_dork_details(dork_type, scan_id){
 }
 
 
-function get_vulnerability_modal(scan_id=null, severity=null, subdomain_id=null, subdomain_name=null){
-	var url = `/api/listVulnerability/?&format=json`;
+function get_vulnerability_modal(endpoint_url, scan_id=null, severity=null, subdomain_id=null, subdomain_name=null){
+	var url = `${endpoint_url}?&format=json`;
 
 	if (scan_id) {
 		url += `&scan_history=${scan_id}`;
@@ -905,7 +1031,7 @@ function get_vulnerability_modal(scan_id=null, severity=null, subdomain_id=null,
 
 
 	// else{
-	// 	url = `/api/listVulnerability/?severity=${severity}&subdomain_name=${subdomain_name}&format=json`;
+	// 	url = `${endpoint_url}?severity=${severity}&subdomain_name=${subdomain_name}&format=json`;
 	// }
 	switch (severity) {
 		case 0:
@@ -944,10 +1070,9 @@ function get_vulnerability_modal(scan_id=null, severity=null, subdomain_id=null,
 			'Content-Type': 'application/json'
 		},
 	}).then(response => response.json()).then(function(response) {
-		console.log(response);
 		swal.close();
-		$('#xl-modal_title').html(`${subdomain_name}`);
-		render_vulnerability_in_xl_modal(response['count'], subdomain_name, response['results'])
+		$('#xl-modal-title').html(`${subdomain_name}`);
+		render_vulnerability_in_xl_modal(endpoint_url, response['count'], subdomain_name, response['results'])
 	});
 	$('#modal_xl_scroll_dialog').modal('show');
 	$("body").tooltip({
@@ -957,18 +1082,19 @@ function get_vulnerability_modal(scan_id=null, severity=null, subdomain_id=null,
 }
 
 
-function get_endpoint_modal(project, scan_id, subdomain_id, subdomain_name){
+function get_endpoint_modal(endpoint_url, project, scan_id, subdomain_id, subdomain_name){
 	// This function will display a xl modal with datatable for displaying endpoints
 	// associated with the subdomain
 	$('#xl-modal-title').empty();
 	$('#xl-modal-content').empty();
 	$('#xl-modal-footer').empty();
 
+	let url = '';
 	if (scan_id) {
-		url = `/api/listEndpoints/?project=${project}&scan_id=${scan_id}&subdomain_id=${subdomain_id}&format=json`
+		url = `${endpoint_url}?project=${project}&scan_id=${scan_id}&subdomain_id=${subdomain_id}&format=json`
 	}
 	else{
-		url = `/api/listEndpoints/?project=${project}&subdomain_id=${subdomain_id}&format=json`
+		url = `${endpoint_url}?project=${project}&subdomain_id=${subdomain_id}&format=json`
 	}
 
 	Swal.fire({
@@ -984,10 +1110,9 @@ function get_endpoint_modal(project, scan_id, subdomain_id, subdomain_name){
 			'Content-Type': 'application/json'
 		},
 	}).then(response => response.json()).then(function(response) {
-		console.log(response);
 		swal.close();
-		$('#xl-modal_title').html(`${subdomain_name}`);
-		render_endpoint_in_xlmodal(response['count'], subdomain_name, response['results'])
+		$('#xl-modal-title').html(`${subdomain_name}`);
+		render_endpoint_in_xl_modal(response['count'], subdomain_name, response['results'])
 	});
 	$('#modal_xl_scroll_dialog').modal('show');
 	$("body").tooltip({
@@ -996,18 +1121,19 @@ function get_endpoint_modal(project, scan_id, subdomain_id, subdomain_name){
 
 }
 
-function get_directory_modal(scan_id=null, subdomain_id=null, subdomain_name=null){
+function get_directory_modal(endpoint_url, scan_id=null, subdomain_id=null, subdomain_name=null){
 	// This function will display a xl modal with datatable for displaying endpoints
 	// associated with the subdomain
 	$('#xl-modal-title').empty();
 	$('#xl-modal-content').empty();
 	$('#xl-modal-footer').empty();
 
+	let url = '';
 	if (scan_id) {
-		url = `/api/listDirectories/?scan_id=${scan_id}&subdomain_id=${subdomain_id}&format=json`
+		url = `${endpoint_url}?scan_id=${scan_id}&subdomain_id=${subdomain_id}&format=json`
 	}
 	else{
-		url = `/api/listDirectories/?subdomain_id=${subdomain_id}&format=json`
+		url = `${endpoint_url}?subdomain_id=${subdomain_id}&format=json`
 	}
 
 	Swal.fire({
@@ -1023,9 +1149,8 @@ function get_directory_modal(scan_id=null, subdomain_id=null, subdomain_name=nul
 			'Content-Type': 'application/json'
 		},
 	}).then(response => response.json()).then(function(response) {
-		console.log(response);
 		swal.close();
-		$('#xl-modal_title').html(`${subdomain_name}`);
+		$('#xl-modal-title').html(`${subdomain_name}`);
 		render_directories_in_xl_modal(response['count'], subdomain_name, response['results'])
 	});
 	$('#modal_xl_scroll_dialog').modal('show');
@@ -1039,12 +1164,12 @@ function create_log_element(log) {
 	let logElement = document.createElement("p");
 	innerHTML = `
 	<p>
-	  <p data-bs-toggle="collapse" data-bs-target="#collapse${log.id}" class="text-primary">
-		<i class="fe-terminal"></i>${log.command}
+	  <p data-bs-toggle="collapse" data-bs-target="#collapse${log.id}">
+		<b>${log.command}</b>
 	  </p>
 	</p>`
 	if (log.output != ''){
-		innerHTML += `<div class="collapse" id="collapse${log.id}"><code style="white-space: pre-line" class="card card-body">${log.output}</code></div>`;
+		innerHTML += `<div class="collapse" id="collapse${log.id}"><div style="white-space: pre-line" class="card card-body">${log.output}</div></div>`;
 	}
 	logElement.innerHTML = innerHTML;
 	return logElement;
@@ -1076,9 +1201,8 @@ function get_logs_modal(scan_id=null, activity_id=null) {
 	fetch(url)
 	.then(response => response.json())
 	.then(data => {
-		console.log(data);
 		swal.close();
-		$('#xl-modal_title').html(`Logs for scan #${scan_history_id}`);
+		$('#xl-modal-title').html(`Logs for scan #${scan_history_id}`);
 		data.results.forEach(log => {
 			$('#xl-modal-content').append(create_log_element(log));
 		})
@@ -1136,10 +1260,9 @@ $(".add-scan-history-todo").click(function(){
 		body: JSON.stringify(data)
 	}).then(res => res.json())
 	.then(function (response) {
-		console.log(response);
 		if (response.status) {
 			Snackbar.show({
-				text: 'Todo Added.',
+				text: 'To-do Added.',
 				pos: 'top-right',
 				duration: 1500,
 			});
@@ -1155,13 +1278,12 @@ $(".add-scan-history-todo").click(function(){
 });
 
 
-function add_note_for_subdomain(subdomain_id, subdomain_name){
-	console.log(subdomain_name);
+function add_note_for_subdomain(subdomain_id, subdomain_name, current_project){
 	$('#todo-modal-subdomain-name').html(subdomain_name);
 	$("#subdomainTodoTitle").val('');
 	$("#subdomainTodoDescription").val('');
 
-	$('#add-todo-subdomain-submit-button').attr('onClick', `add_note_for_subdomain_handler(${subdomain_id});`);
+	$('#add-todo-subdomain-submit-button').attr('onClick', `add_note_for_subdomain_handler(${subdomain_id}, '${current_project}');`);
 
 
 	$('#addSubdomainTaskModal').modal('show');
@@ -1169,19 +1291,18 @@ function add_note_for_subdomain(subdomain_id, subdomain_name){
 }
 
 
-function add_note_for_subdomain_handler(subdomain_id){
+function add_note_for_subdomain_handler(subdomain_id, current_project){
 	var title = document.getElementById('subdomainTodoTitle').value;
 	var description = document.getElementById('subdomainTodoDescription').value;
-	var project = document.querySelector('input[name="current_project"]').value;
+	var scan_id = parseInt(document.getElementById('summary_identifier_val').value);
 
 	data = {
 		'title': title,
 		'description': description,
 		'subdomain_id': subdomain_id,
-		'project': project,
+		'project': current_project,
+		'scan_history_id': scan_id
 	}
-
-	console.log(data);
 
 	fetch('/api/add/recon_note/', {
 		method: 'post',
@@ -1195,7 +1316,7 @@ function add_note_for_subdomain_handler(subdomain_id){
 
 		if (response.status) {
 			Snackbar.show({
-				text: 'Todo Added.',
+				text: 'To-do Added.',
 				pos: 'top-right',
 				duration: 1500,
 			});
@@ -1232,7 +1353,7 @@ function download_subdomains(scan_id=null, domain_id=null, domain_name=null){
 		$('.modal-title').html(count + ' Subdomains');
 	}
 
-	$('.modal-text').empty(); $('#modal-footer').empty();
+	$('.modal-text').empty(); $('#modal_dialog .modal-footer').empty();
 	$('.modal-text').append(`<div class='outer-div' id="modal-loader"></div>`);
 	// query subdomains
 	$.getJSON(url, function(data) {
@@ -1240,17 +1361,17 @@ function download_subdomains(scan_id=null, domain_id=null, domain_name=null){
 		if (data['subdomains'].length) {
 			$('#modal_dialog').modal('show');
 			$('.modal_count').html(data['subdomains'].length);
-			$('#modal-content').empty();
+			$('#modal_dialog .modal-text').empty();
 			subdomains = '';
-			$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="all_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
+			$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="all_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
 			for (subdomain in data['subdomains']){
 				subdomain_obj = data['subdomains'][subdomain];
 				subdomains += subdomain_obj['name'] + '\n'
 			}
 			$('#all_subdomains_text_area').append(subdomains);
-			$("#modal-footer").empty();
-			$("#modal-footer").append(`<a href="javascript:download('subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
-			$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
+			$("#modal_dialog .modal-footer").empty();
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
 		}
 		else{
 			swal.fire("No Subdomains", "Could not find any subdomains.", "warning", {
@@ -1284,23 +1405,23 @@ function download_interesting_subdomains(project, scan_id=null, domain_id=null, 
 	else{
 		$('.modal-title').html( count + ' Interesting Subdomains');
 	}
-	$('.modal-text').empty(); $('#modal-footer').empty();
+	$('.modal-text').empty(); $('#modal_dialog .modal-footer').empty();
 	// query subdomains
 	$.getJSON(url, function(data) {
 		swal.close()
 		if (data.length) {
 			$('#modal_dialog').modal('show');
 			$('.modal_count').html(data.length);
-			$('#modal-content').empty();
+			$('#modal_dialog .modal-text').empty();
 			subdomains = '';
-			$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="interesting_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
+			$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="interesting_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
 			for (subdomain in data){
 				subdomains += data[subdomain]['name'] + '\n'
 			}
 			$('#interesting_subdomains_text_area').append(subdomains);
-			$("#modal-footer").empty();
-			$("#modal-footer").append(`<a href="javascript:download('interesting_subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
-			$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#interesting_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
+			$("#modal_dialog .modal-footer").empty();
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('interesting_subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#interesting_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
 		}
 		else{
 			swal.fire("No Interesting Subdomains", "Could not find any interesting subdomains.", "warning", {
@@ -1333,23 +1454,23 @@ function download_interesting_endpoints(scan_id, domain_name){
 	else{
 		$('.modal-title').html( count + ' Interesting Endpoints');
 	}
-	$('.modal-text').empty(); $('#modal-footer').empty();
+	$('.modal-text').empty(); $('#modal_dialog .modal-footer').empty();
 	// query subdomains
 	$.getJSON(url, function(data) {
 		swal.close();
 		if (data.length) {
 			$('#modal_dialog').modal('show');
 			$('.modal_count').html(data.length);
-			$('#modal-content').empty();
+			$('#modal_dialog .modal-text').empty();
 			endpoints = '';
-			$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="interesting_endpoints_text_area" rows="10" spellcheck="false"></textarea>`);
+			$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="interesting_endpoints_text_area" rows="10" spellcheck="false"></textarea>`);
 			for (endpoint in data){
 				endpoints += data[endpoint]['http_url'] + '\n'
 			}
 			$('#interesting_endpoints_text_area').append(endpoints);
-			$("#modal-footer").empty();
-			$("#modal-footer").append(`<a href="javascript:download('interesting_endpoints-${domain_name}.txt', endpoints);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
-			$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Endpoints!" data-clipboard-target="#interesting_endpoints_text_area"><i class="fe-copy me-1"></i> Copy Endpoints</a>`);
+			$("#modal_dialog .modal-footer").empty();
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('interesting_endpoints-${domain_name}.txt', endpoints);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Endpoints!" data-clipboard-target="#interesting_endpoints_text_area"><i class="fe-copy me-1"></i> Copy Endpoints</a>`);
 		}
 		else{
 			swal.fire("No Interesting Endpoints", "Could not find any interesting Endpoints.", "warning", {
@@ -1384,24 +1505,24 @@ function download_important_subdomains(scan_id=null, domain_id=null, domain_name
 	else{
 		$('.modal-title').html(count + ' Subdomains marked as important');
 	}
-	$('.modal-text').empty(); $('#modal-footer').empty();
+	$('.modal-text').empty(); $('#modal_dialog .modal-footer').empty();
 	// query subdomains
 	$.getJSON(url, function(data) {
 		swal.close();
 		if (data['subdomains'].length) {
 			$('#modal_dialog').modal('show');
 			$('.modal_count').html(data['subdomains'].length);
-			$('#modal-content').empty();
+			$('#modal_dialog .modal-text').empty();
 			subdomains = '';
-			$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="all_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
+			$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="all_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
 			for (subdomain in data['subdomains']){
 				subdomain_obj = data['subdomains'][subdomain];
 				subdomains += subdomain_obj['name'] + '\n'
 			}
 			$('#all_subdomains_text_area').append(subdomains);
-			$("#modal-footer").empty();
-			$("#modal-footer").append(`<a href="javascript:download('important-subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-primary copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
-			$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-dark copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
+			$("#modal_dialog .modal-footer").empty();
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('important-subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-primary copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-dark copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
 		}
 		else{
 			swal.fire("No Important Endpoints", "No subdomains has been marked as important.", "warning", {
@@ -1441,28 +1562,28 @@ function download_endpoints(scan_id=null, domain_id=null, domain_name='', patter
 	else{
 		$('.modal-title').html(count + ' Endpoints');
 	}
-	$('.modal-text').empty(); $('#modal-footer').empty();
+	$('.modal-text').empty(); $('#modal_dialog .modal-footer').empty();
 	// query subdomains
 	$.getJSON(url, function(data) {
 		swal.close();
 		$('#modal_dialog').modal('show');
 		$('.modal_count').html(data['endpoints'].length);
-		$('#modal-content').empty();
+		$('#modal_dialog .modal-text').empty();
 		endpoints = '';
-		$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="all_endpoints_text_area" rows="10" spellcheck="false"></textarea>`);
+		$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="all_endpoints_text_area" rows="10" spellcheck="false"></textarea>`);
 		for (endpoint in data['endpoints']){
 			endpoint_obj = data['endpoints'][endpoint];
 			endpoints += endpoint_obj['http_url'] + '\n'
 		}
 		$('#all_endpoints_text_area').append(endpoints);
-		$("#modal-footer").empty();
+		$("#modal_dialog .modal-footer").empty();
 		if (domain_name) {
-			$("#modal-footer").append(`<a href="javascript:download('endpoints-${domain_name}.txt', endpoints);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('endpoints-${domain_name}.txt', endpoints);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
 		}
 		else{
-			$("#modal-footer").append(`<a href="javascript:download('endpoints-all.txt', endpoints);" class="m-1 btn btn-primary copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
+			$("#modal_dialog .modal-footer").append(`<a href="javascript:download('endpoints-all.txt', endpoints);" class="m-1 btn btn-primary copyable float-end btn-md"><i class="fe-download me-1"></i> Download Endpoints as txt</a>`);
 		}
-		$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_endpoints_text_area"><i class="fe-copy me-1"></i> Copy Endpoints</a>`);
+		$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#all_endpoints_text_area"><i class="fe-copy me-1"></i> Copy Endpoints</a>`);
 	}).fail(function(){
 	});
 }
@@ -1476,7 +1597,6 @@ function initiate_subscan(subdomain_ids){
 			tasks.push(this.id)
 		}
 	})
-	console.log(tasks)
 	if (tasks.length === 0) {
 		Swal.fire({
 			title: 'Oops!',
@@ -1546,46 +1666,57 @@ $('#btn-initiate-subtask').on('click', function(){
 
 
 // Load engine tasks on modal load and engine input change
-function load_engine_tasks(engine_name){
-	var tasks = []
-	var html = ''
-	var url = `/api/listEngines/?format=json`;
-	console.log(url);
-	$.getJSON(url, function(data) {
-		console.log(data);
-		var engines = data.engines
-		console.log(engines);
-		console.log(engine_name);
-		$.each(engines, function(i, engine){
-			console.log(`${engine.engine_name} == ${engine_name}`)
-			if (engine.engine_name === engine_name){
-				tasks = engine.tasks
-				console.log(tasks)
-			}
-		})
-		$.each(tasks, function(i, task){
-			html += `
-			<div class="mt-1">
-				<div class="form-check">
-					<input type="checkbox" class="form-check-input" id="${task}">
-					<label class="form-check-label" for="${task}">${task}</label>
-				</div>
-			</div>`
+function load_engine_tasks(engine_id){
+    const url = `/api/listEngines/?engine_id=${engine_id}`;
+    
+    $.getJSON(url)
+    .done(function(data) {
+        if(data.engines.length > 0) {
+            const {tasks} = data.engines[0];
+            
+            if (tasks.length === 0) {
+                $('#engineTasks').html('');
+                Swal.fire({
+                    title: 'No tasks available',
+                    text: 'This engine does not contain any valid tasks. Please select another engine.',
+                    icon: 'warning',
+                });
+                return;
+            }
+
+            const html = tasks.map(task => `
+                <div class="mt-1">
+                    <div class="form-check">
+                        <input type="checkbox" class="form-check-input" id="${task}">
+                        <label class="form-check-label" for="${task}">${task}</label>
+                    </div>
+                </div>`
+            ).join('');
+            $('#engineTasks').html(html);
+        } else {
+            Swal.fire({
+				title: 'No engine found. Please select another one.',
+				icon: 'warning',
+			});
+        }
+    })
+    .fail(function() {
+        Swal.fire({
+			title: 'Error loading tasks',
+			icon: 'error',
 		});
-		console.log(html)
-		$('#engineTasks').html(html);
-	})
+    });
 }
 
-$('#subscan-modal').on('shown.bs.modal', function () {
-	var engine_name = $('#subtaskScanEngine option:selected').text();
-	load_engine_tasks(engine_name);
-})
+$('#subscan-modal').on('shown.bs.modal', function() {
+    const engine_id = $('#subtaskScanEngine').val();
+    load_engine_tasks(engine_id);
+});
 
 $('#subtaskScanEngine').on('change', function(){
-	var engine_name = $('#subtaskScanEngine option:selected').text();
-	load_engine_tasks(engine_name);
-})
+    const engine_id = $(this).val();
+    load_engine_tasks(engine_id);
+});
 
 // download subdomains
 function downloadSelectedSubdomains(domain_name){
@@ -1624,17 +1755,17 @@ function downloadSelectedSubdomains(domain_name){
 			if (response['status']) {
 				$('#modal_dialog').modal('show');
 				$('.modal_count').html(response['results'].length);
-				$('#modal-content').empty();
+				$('#modal_dialog .modal-text').empty();
 				subdomains = '';
-				$('#modal-content').append(`<textarea class="form-control clipboard copy-txt" id="selected_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
+				$('#modal_dialog .modal-text').append(`<textarea class="form-control clipboard copy-txt" id="selected_subdomains_text_area" rows="10" spellcheck="false"></textarea>`);
 				for (subdomain in response['results']){
 					subdomain_obj = response['results'][subdomain];
 					subdomains += subdomain_obj + '\n'
 				}
 				$('#selected_subdomains_text_area').append(subdomains);
-				$("#modal-footer").empty();
-				$("#modal-footer").append(`<a href="javascript:download('subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
-				$("#modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#selected_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
+				$("#modal_dialog .modal-footer").empty();
+				$("#modal_dialog .modal-footer").append(`<a href="javascript:download('subdomains-${domain_name}.txt', subdomains);" class="m-1 btn btn-dark copyable float-end btn-md"><i class="fe-download me-1"></i> Download Subdomains as txt</a>`);
+				$("#modal_dialog .modal-footer").append(`<a href="javascript:;" data-clipboard-action="copy" class="m-1 btn btn-primary copyable float-end btn-md" data-toggle="tooltip" data-placement="top" title="Copy Subdomains!" data-clipboard-target="#selected_subdomains_text_area"><i class="fe-copy me-1"></i> Copy Subdomains</a>`);
 			}
 			else{
 				Swal.fire({
@@ -1724,7 +1855,10 @@ function initiateMultipleSubscan(){
 }
 
 
-function detect_subdomain_cms(http_url, http_status){
+$(document).on('click', '.detect_subdomain_cms_link', function(){
+	var url = $(this).data('cms-url');
+	var http_status = $(this).data('http-status');
+	var cmsDetectorUrl = $(this).data('url');
 	if (http_status == 0) {
 		var message = `reNgine has earlier identified that this subdomain did not return any HTTP status and likely the subdomain is not alive. reNgine may not be able to detect any CMS, would you still like to continue?`;
 	}
@@ -1732,6 +1866,7 @@ function detect_subdomain_cms(http_url, http_status){
 		var message = `reNgine has earlier identified that this subdomain has HTTP status as ${http_status} and likely that reNgine will not detect any CMS, would you still like to continue?`;
 	}
 
+	var cmsDetectorUrl = $(this).data('url');
 	if (http_status != 200 || http_status == 0) {
 		Swal.fire({
 			showCancelButton: true,
@@ -1741,11 +1876,168 @@ function detect_subdomain_cms(http_url, http_status){
 			confirmButtonText: 'Detect CMS',
 		}).then((result) => {
 			if (result.isConfirmed) {
-				cms_detector_api_call(http_url);
+				cms_detector_api_call(cmsDetectorUrl, url);
 			}
 		});
 	}
 	else{
-		cms_detector_api_call(http_url);
+		cms_detector_api_call(cmsDetectorUrl,url);
 	}
+});
+
+function show_port_screenshots(subdomain_id, subdomain_name, port, scan_id, domain_id = null) {
+	// Show loading modal
+	Swal.fire({
+		title: `Loading screenshots for ${subdomain_name}:${port}...`,
+		allowOutsideClick: false
+	});
+	swal.showLoading();
+	
+	// Build API URL based on available parameters
+	let apiUrl = `/api/fetchScreenshots/?subdomain_id=${subdomain_id}&port=${port}`;
+	if (scan_id && scan_id !== 'null') {
+		apiUrl += `&scan_id=${scan_id}`;
+	} else if (domain_id) {
+		apiUrl += `&target_id=${domain_id}`;
+	} else {
+		swal.close();
+		Swal.fire({
+			title: 'Error',
+			text: 'No scan or target information available',
+			icon: 'error'
+		});
+		return;
+	}
+	
+	// Fetch screenshots for this subdomain and port
+	fetch(apiUrl)
+	.then(response => response.json())
+	.then(data => {
+		swal.close();
+		
+		if (data && Object.keys(data).length > 0) {
+			// Create modal content with screenshots
+			let modalContent = '';
+			let screenshotCount = 0;
+			
+			for (let key in data) {
+				const endpoint = data[key];
+				// Use the port from API response instead of checking URL
+				if (endpoint.screenshot_path && endpoint.port == port) {
+					screenshotCount++;
+					modalContent += `
+						<div class="mb-4 text-center">
+							<h6><a href="${endpoint.http_url}" target="_blank" class="text-primary">${endpoint.http_url}</a></h6>
+							<div class="d-flex justify-content-center">
+								<img src="/media/${endpoint.screenshot_path}" class="img-fluid rounded screenshot-popup" 
+									 style="max-width: 90%; max-height: 80vh; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.15);" 
+									 onclick="window.open('/media/${endpoint.screenshot_path}', '_blank')">
+							</div>
+						</div>
+					`;
+				}
+			}
+			
+			if (screenshotCount > 0) {
+				$('#xl-modal-title').html(`Screenshots for ${subdomain_name}:${port} (${screenshotCount})`);
+				$('#xl-modal-content').html(modalContent);
+				$('#xl-modal-footer').html('');
+				$('#modal_xl_scroll_dialog').modal('show');
+			} else {
+				Swal.fire({
+					title: 'No screenshots',
+					text: `No screenshots found for ${subdomain_name}:${port}`,
+					icon: 'info'
+				});
+			}
+		} else {
+			Swal.fire({
+				title: 'No screenshots',
+				text: `No screenshots found for ${subdomain_name}:${port}`,
+				icon: 'info'
+			});
+		}
+	})
+	.catch(error => {
+		swal.close();
+		console.error('Error loading screenshots:', error);
+		Swal.fire({
+			title: 'Error',
+			text: 'Unable to load screenshots',
+			icon: 'error'
+		});
+	});
 }
+
+function show_subdomain_screenshots(subdomain_id, subdomain_name, scan_id) {
+	// Show loading modal
+	Swal.fire({
+		title: `Loading screenshots for ${subdomain_name}...`,
+		allowOutsideClick: false
+	});
+	swal.showLoading();
+	
+	// Fetch screenshots for this subdomain
+	fetch(`/api/fetchScreenshots/?scan_id=${scan_id}&subdomain_id=${subdomain_id}`)
+	.then(response => response.json())
+	.then(data => {
+		swal.close();
+		
+		if (data && Object.keys(data).length > 0) {
+			// Create modal content with screenshots
+			let modalContent = '';
+			let screenshotCount = 0;
+			
+			for (let key in data) {
+				const endpoint = data[key];
+				if (endpoint.screenshot_path) {
+					screenshotCount++;
+					const portDisplay = endpoint.port ? `:${endpoint.port}` : '';
+					modalContent += `
+						<div class="mb-4 text-center">
+							<h6>
+								<a href="${endpoint.http_url}" target="_blank" class="text-primary">${endpoint.http_url}</a>
+								<span class="badge badge-soft-info ms-2">Port ${endpoint.port}</span>
+							</h6>
+							<div class="d-flex justify-content-center">
+								<img src="/media/${endpoint.screenshot_path}" class="img-fluid rounded screenshot-popup" 
+									 style="max-width: 90%; max-height: 80vh; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.15);" 
+									 onclick="window.open('/media/${endpoint.screenshot_path}', '_blank')">
+							</div>
+						</div>
+					`;
+				}
+			}
+			
+			if (screenshotCount > 0) {
+				$('#xl-modal-title').html(`Screenshots for ${subdomain_name} (${screenshotCount})`);
+				$('#xl-modal-content').html(modalContent);
+				$('#xl-modal-footer').html('');
+				$('#modal_xl_scroll_dialog').modal('show');
+			} else {
+				Swal.fire({
+					title: 'No screenshots',
+					text: `No screenshots found for ${subdomain_name}`,
+					icon: 'info'
+				});
+			}
+		} else {
+			Swal.fire({
+				title: 'No screenshots',
+				text: `No screenshots found for ${subdomain_name}`,
+				icon: 'info'
+			});
+		}
+	})
+	.catch(error => {
+		swal.close();
+		console.error('Error loading screenshots:', error);
+		Swal.fire({
+			title: 'Error',
+			text: 'Unable to load screenshots',
+			icon: 'error'
+		});
+	});
+}
+
+

@@ -58,12 +58,9 @@ Quick Scan History
               <a href="#" class="dropdown-ite text-primary float-end" id="resetFilters">Reset Filters</a>
             </div>
           </div>
-          {% if user|can:'initiate_scans_subscans' %}
           <div class="col-xl-6 col-lg-6 col-md-6 col-sm-12 col-12">
-            <a class="btn btn-soft-danger float-end disabled ms-1 mt-1" href="#" onclick="deleteMultipleScan()" id="delete_multiple_button">Delete Multiple Scans</a>
-            <a class="btn btn-soft-danger float-end disabled ms-1 mt-1" href="#" onclick="stopMultipleScan()" id="stop_multiple_button">Stop Multiple Scans</a>
+            <a class="btn btn-soft-danger float-end disabled ms-1" href="#" onclick="deleteMultipleScan('{% url 'delete_multiple_scans' current_project.slug %}')" id="delete_multiple_button">Delete Multiple Scans</a>
           </div>
-          {% endif %}
         </div>
       </div>
     </div>
@@ -97,10 +94,6 @@ Quick Scan History
               <td class="">
                 {{ scan_history.domain.name }}
                 <br>
-                {% if scan_history.cfg_starting_point_path %}
-                  <span><i class=""></i>Path: <code>{{scan_history.cfg_starting_point_path}}</code></span>
-                {% endif %}
-                <br>
                 {% for organization in scan_history.domain.get_organization %}
                 <span class="badge badge-soft-dark mt-1 me-1" data-toggle="tooltip" data-placement="top" title="Domain {{domain.name}} belongs to organization {{organization.name}}">{{ organization.name }}</span>
                 {% endfor %}
@@ -127,12 +120,20 @@ Quick Scan History
                 {% if scan_history.error_message %}</br><p class="text-danger">Scan Failed due to: {{scan_history.error_message}}</p>{% endif %}
                 {% elif scan_history.scan_status == 1 %}
                 <span class="badge badge-soft-info"><span class="spinner-border spinner-border-sm"></span> In Progress</span>
+                {% if scan_history.get_current_task %}
+                <br><small class="text-muted font-weight-bold">{{ scan_history.get_current_task }}</small>
+                {% endif %}
                 {% elif scan_history.scan_status == 2 %}
                 <span class="badge badge-soft-success">Successful</span>
                 {% elif scan_history.scan_status == 3 %}
                 <span class="badge badge-soft-danger">Aborted</span>
                 <br>
                 <small class="text-muted">Aborted by: {{scan_history.aborted_by}}</small>
+                {% elif scan_history.scan_status == 4 %}
+                <span class="badge badge-soft-primary"><span class="spinner-border spinner-border-sm"></span> Finalizing</span>
+                {% if scan_history.get_current_task %}
+                <br><small class="text-muted font-weight-bold">{{ scan_history.get_current_task }}</small>
+                {% endif %}
                 {% else %}
                 <span class="badge badge-soft-danger">Unknown</span>
                 {% endif %}
@@ -140,17 +141,17 @@ Quick Scan History
               <td class="text-center">
                 {% if scan_history.scan_status == -1 %}
                 <div class="progress progress-md mt-1">
-                  <div class="progress-bar bg-warning" role="progressbar" style="width: 75%" aria-valuenow="75" aria-valuemin="0" aria-valuemax="100"></div>
+                  <div class="progress-bar bg-warning" role="progressbar" style="width: 10%" aria-valuenow="10" aria-valuemin="0" aria-valuemax="100"></div>
                 </div>
                 {% elif scan_history.scan_status == 0 %}
                 <div class="progress progress-md mt-1">
-                  <div class="progress-bar bg-danger" role="progressbar" style="width: {% widthratio scan_history.scanactivity_set.all|length scan_history.scan_type.get_number_of_steps|add:4  100 %}%"
-                  aria-valuemin="0" aria-valuemax="4"></div>
+                  <div class="progress-bar bg-danger" role="progressbar" style="width: {{ scan_history.get_progress }}%"
+                  aria-valuemin="0" aria-valuemax="100"></div>
                 </div>
                 {% elif scan_history.scan_status == 1 %}
                 <div class="progress progress-md mt-1">
-                  <div class="progress-bar bg-primary progress-bar-striped progress-bar-animated" role="progressbar" style="width: {% widthratio scan_history.scanactivity_set.all|length scan_history.scan_type.get_number_of_steps|add:4  100 %}%"
-                  aria-valuemin="0" aria-valuemax="4"></div>
+                  <div class="progress-bar bg-primary progress-bar-striped progress-bar-animated" role="progressbar" style="width: {{ scan_history.get_progress }}%"
+                  aria-valuemin="0" aria-valuemax="100"></div>
                 </div>
                 {% elif scan_history.scan_status == 2 %}
                 <div class="progress progress-md mt-1">
@@ -158,8 +159,12 @@ Quick Scan History
                 </div>
                 {% elif scan_history.scan_status == 3 %}
                 <div class="progress progress-md mt-1">
-                  <div class="progress-bar bg-danger progress-bar-striped" role="progressbar" style="width: {% widthratio scan_history.scanactivity_set.all|length scan_history.scan_type.get_number_of_steps|add:4  100 %}%" aria-valuemin="0"
-                  aria-valuemax="4"></div>
+                  <div class="progress-bar bg-danger progress-bar-striped" role="progressbar" style="width: {{ scan_history.get_progress }}%" aria-valuemin="0"
+                  aria-valuemax="100"></div>
+                </div>
+                {% elif scan_history.scan_status == 4 %}
+                <div class="progress progress-md mt-1">
+                  <div class="progress-bar bg-info progress-bar-striped progress-bar-animated" role="progressbar" style="width: 90%" aria-valuemin="0" aria-valuemax="100"></div>
                 </div>
                 {% else %}
                 <div class="progress progress-md mt-1">
@@ -171,34 +176,39 @@ Quick Scan History
               <td class="text-center">
                 <div class="btn-group mb-2 dropstart">
                   <div class="btn-group">
-                    <a href="/scan/{{current_project.slug}}/detail/{{scan_history.id}}" class="btn btn-soft-primary">View Results</a>
+                    <a href="{% url 'detail_scan' current_project.slug scan_history.id %}" class="btn btn-soft-primary">View Results</a>
                     <div class="btn-group dropstart" role="group">
                       <button type="button" class="btn btn-soft-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
                         <i class="mdi mdi-chevron-right"></i>
                       </button>
                       <div class="dropdown-menu" style="">
-                        <a class="dropdown-item text-primary" href="javascript:show_scan_configuration('{{scan_history.cfg_starting_point_path}}', {{scan_history.cfg_out_of_scope_subdomains}}, {{scan_history.cfg_excluded_paths}}, {{scan_history.cfg_imported_subdomains}})"><i class="fe-settings"></i>&nbsp;Show Configurations</a>
                         {% if user|can:'initiate_scans_subscans' %}
                           {% if scan_history.scan_status == 0 or scan_history.scan_status == 2 or scan_history.scan_status == 3 %}
-                          <a class="dropdown-item text-primary" href="{% url 'start_scan' current_project.slug scan_history.domain.id %}?rescan=true&history_id={{ scan_history.id }}">
-                            <i class="fe-refresh-ccw"></i>&nbsp;Rescan
-                          </a>
+                          <a class="dropdown-item text-primary" href="{% url 'start_scan' current_project.slug scan_history.domain.id %}">
+                          <i class="fe-refresh-ccw"></i>&nbsp;Rescan </a>
                           {% endif %}
 
-                          {% if scan_history.scan_status == 1 or scan_history.scan_status == -1%}
-                          <a href="#" class="dropdown-item text-danger" onclick="stop_scan(scan_id={{ scan_history.id }}, subscan_id=null, reload_scan_bar=false, reload_location=true)">
+                          {% if scan_history.scan_status == 1 or scan_history.scan_status == 4 or scan_history.scan_status == -1%}
+                          <a href="#" class="dropdown-item text-danger" onclick="stop_scan('{% url 'api:stop_scan' %}', scan_id={{ scan_history.id }}, subscan_id=null, reload_scan_bar=false, reload_location=true)">
                           <i class="fe-alert-triangle"></i>&nbsp;Stop Scan</a>
                           {% endif %}
                         {% endif %}
                         {% if user|can:'modify_scan_results' %}
                           {% if scan_history.scan_status == 2 or scan_history.scan_status == 3 or scan_history.scan_status == 0 %}
-                            <a href="#" class="dropdown-item text-danger" onclick="delete_scan('{{ scan_history.id }}')">
+                            <a href="#" class="dropdown-item text-danger" onclick="delete_scan('{% url 'delete_scan' current_project.slug scan_history.id %}')">
                             <i class="fe-trash-2"></i>&nbsp;Delete Scan Results</a>
                           {% endif %}
                           <div class="dropdown-divider"></div>
                         {% endif %}
                         {% if scan.scan_status != -1%}
-                          <a href="#" class="dropdown-item text-dark" onclick="initiate_report(id={{scan_history.id}}, has_subdomain_scan={% if 'subdomain_discovery' in scan_history.scan_type.tasks %}true{% else %}false{% endif %}, has_vulnerability_scan={% if 'vulnerability_scan' in scan_history.scan_type.tasks %}true{% else %}false{% endif %}, domain_name='{{ scan_history.domain.name }}')">
+                          <a href="#" class="dropdown-item text-dark" onclick="initiate_report(
+                              '{% url 'create_report' current_project.slug scan_history.id %}',
+                              {{scan_history.id}},
+                              '{% if 'subdomain_discovery' in scan_history.tasks %}True{% endif %}',
+                              '{% if 'vulnerability_scan' in scan_history.tasks %}True{% endif %}',
+                              '{% if 'port_scan' in scan_history.tasks %}True{% endif %}',
+                              '{{ scan_history.domain.name }}'
+                          )">
                           <i class="fe-download"></i>&nbsp;Scan Report</a>
                         {% endif %}
                         </div>
@@ -214,87 +224,30 @@ Quick Scan History
     </div>
   </div>
 </div>
-<div class="modal fade" id="generateReportModal" tabindex="-1" aria-labelledby="modalLabel" aria-hidden="true">
-  <div class="modal-dialog modal-lg modal-dialog-centered">
-    <div class="modal-content border-0 shadow">
-      <div class="modal-header bg-light border-bottom-0">
-        <h5 class="modal-title" id="modalLabel">Generate Report</h5>
+<div class="modal fade" id="generateReportModal" tabindex="-1" style="display: none;" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h4 class="modal-title" id="myCenterModalLabel">Download Report</h4>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
-        <div class="container-fluid">
-          <h6 class="text-primary mb-3">Select Report Type</h6>
-          <div class="row g-3 mb-4">
-            <div class="col-md-4">
-              <div class="card h-100 border-0 shadow-sm">
-                <div class="card-body">
-                  <div class="form-check">
-                    <input class="form-check-input" type="radio" name="reportType" id="report_type_checkbox" value="full" checked>
-                      <label class="form-check-label w-100" for="fullScan">
-                      <h6 class="mb-2">Full Scan</h6>
-                      <p class="text-muted small mb-0">Comprehensive analysis including Recon and Vulnerabilities</p>
-                    </label>
-                  </div>
-                </div>
-                <div class="card-footer border-0 text-primary bg-soft-primary"> Complete Overview </div>
-              </div>
-            </div>
-            <div class="col-md-4">
-              <div class="card h-100 border-0 shadow-sm">
-                <div class="card-body">
-                  <div class="form-check">
-                    <input class="form-check-input" type="radio" name="reportType" id="report_type_checkbox" value="recon" disabled>
-                    <label class="form-check-label w-100" for="reconReport">
-                      <h6 class="mb-2">Reconnaissance</h6>
-                      <p class="text-muted small mb-0">Report containing detailed overview of discovered assets only</p>
-                    </label>
-                  </div>
-                </div>
-                <div class="card-footer border-0 text-info bg-soft-info"> Asset Mapping </div>
-              </div>
-            </div>
-            <div class="col-md-4">
-              <div class="card h-100 border-0 shadow-sm">
-                <div class="card-body">
-                  <div class="form-check">
-                    <input class="form-check-input" type="radio" name="reportType" id="report_type_checkbox" value="vuln" disabled>
-                    <label class="form-check-label w-100" for="vulnReport">
-                      <h6 class="mb-2">Vulnerability</h6>
-                      <p class="text-muted small mb-0">Report focused on the identified vulnerabilities and remediation</p>
-                    </label>
-                  </div>
-                </div>
-                <div class="card-footer border-0 text-danger bg-soft-danger"> Risk Assessment </div>
-              </div>
-            </div>
-          </div>
-          <div class="row g-3">
-            <div class="col-md-6">
-              <h6 class="text-primary mb-3">Report Template</h6>
-              <select id="templateSelect" class="form-select" aria-label="Select report template">
-                <option value="modern">Modern Template</option>
-                <option value="default">Default Template</option>
-              </select>
-            </div>
-            <div class="col-md-6">
-              <h6 class="text-primary mb-3">Additional Options</h6>
-              <div class="form-check form-switch" id="report_info_vuln_div">
-                <input class="form-check-input" type="checkbox" id="excludeInfoFindings" name="excludeInfoFindings" checked>
-                <label class="form-check-label" for="excludeInfoFindings"> Exclude Informational Findings </label>
-              </div>
-            </div>
+        <div class="alert alert-light-primary border-0 mb-4" role="alert">
+          <div id='report_alert_message'></div>
+        </div>
+        <div class="form-group mb-4">
+          <label for="reportTypeForm">Report Type</label>
+          <select class="form-control" id="report_type_select" name="report_type">
+          </select>
+        </div>
+        <div class="form-group mb-4">
+          <div class="form-check" id="report_info_vuln_div">
+            <input type="checkbox" class="form-check-input" id="report_ignore_info_vuln" checked="">
+            <label class="form-check-label" for="report_ignore_info_vuln">Ignore Informational Vulnerabilities</label>
           </div>
         </div>
-      </div>
-      <div class="modal-footer bg-light border-top-0">
-        <div class="container-fluid">
-          <div class="row justify-content-end">
-            <div class="col-auto">
-              <button type="button" class="btn btn-outline-primary me-2" id="previewReportBtn">Preview Report</button>
-              <button type="button" class="btn btn-primary" id="generateReportBtn">Download Report</button>
-            </div>
-          </div>
-        </div>
+        <a id='generateReportButton' href="#" class="btn btn-primary float-end m-2">Download Report</a>
+        <a id='previewReportButton' href="#" class="btn btn-secondary float-end m-2">Preview Report</a>
       </div>
     </div>
   </div>
@@ -501,30 +454,26 @@ Quick Scan History
   function toggleMultipleTargetButton() {
     if (checkedCount() > 0) {
       $("#delete_multiple_button").removeClass("disabled");
-      $("#stop_multiple_button").removeClass("disabled");
     } else {
       $("#delete_multiple_button").addClass("disabled");
-      $("#stop_multiple_button").addClass("disabled");
     }
   }
 
   function mainCheckBoxSelected(checkbox) {
     if (checkbox.checked) {
       $("#delete_multiple_button").removeClass("disabled");
-      $("#stop_multiple_button").removeClass("disabled");
       $(".targets_checkbox").prop('checked', true);
     } else {
       $("#delete_multiple_button").addClass("disabled");
-      $("#stop_multiple_button").addClass("disabled");
       $(".targets_checkbox").prop('checked', false);
     }
   }
 
-  function deleteMultipleScan() {
+  function deleteMultipleScan(url_endpoint) {
     if (!checkedCount()) {
       swal({
         title: '',
-        text: "Oops! You haven't selected any scan to delete.",
+        text: "Oops! No targets has been selected!",
         type: 'error',
         padding: '2em'
       })
@@ -539,148 +488,91 @@ Quick Scan History
         padding: '2em',
         showLoaderOnConfirm: true,
         preConfirm: function() {
-          Swal.fire({
-          title: 'Deleting...',
-          text: 'Please wait while the scans are being deleted.',
-          icon: 'info',
-          allowOutsideClick: false,
-          allowEscapeKey: false,
-          showConfirmButton: false
-        });
           deleteForm = document.getElementById("scan_history_form");
-          deleteForm.action = "../delete/multiple";
+          deleteForm.action = url_endpoint;
           deleteForm.submit();
         }
       }])
     }
   }
 
-  function stopMultipleScan() {
-    if (!checkedCount()) {
-      swal({
-        title: '',
-        text: "Oops! You haven't selected any scans to stop.",
-        type: 'error',
-        padding: '2em'
-      })
-    } else {
-      // atleast one target is selected
-      Swal.fire({
-        title: 'Are you sure you want to stop ' + checkedCount() + ' Scans?',
-        text: "This action is irreversible.\nThis will stop all the selected scans if they are running.",
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#d33',
-        cancelButtonColor: '#3085d6',
-        confirmButtonText: 'Stop',
-        cancelButtonText: 'Cancel',
-        showLoaderOnConfirm: true,
-        preConfirm: function() {
-          var selected_scan_ids = [];
-          $('.targets_checkbox:checked').each(function() {
-            selected_scan_ids.push($(this).val());
-          });
-          data = {
-            'scan_ids': selected_scan_ids
-          }
-          fetch('/api/action/stop/scan/', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-CSRFToken': getCookie('csrftoken')
-            },
-            body: JSON.stringify(data)
-          }).then(function(response) {
-            if (response.ok) {
-              return response.json();
-            }
-            throw new Error('Network response was not ok.');
-          }).then(function(data) {
-            if (data['status']) {
-              Swal.fire({
-                title: 'Success',
-                text: data['message'],
-                icon: 'success',
-                showConfirmButton: false,
-                timer: 1500
-              });
-              setTimeout(function() {
-                location.reload();
-              }, 1500);
-            } else {
-              Swal.fire({
-                title: 'Error',
-                text: data['message'],
-                icon: 'error',
-                showConfirmButton: false,
-                timer: 1500
-              });
-            }
-          }).catch(function(error) {
-            Swal.fire({
-              title: 'Error',
-              text: 'An error occurred while stopping the scans',
-              icon: 'error',
-              showConfirmButton: false,
-              timer: 1500
-            });
-          });
-        }
-      });
+  // select option listener for report_type_select
+  var report_type = document.getElementById("report_type_select");
+  report_type.addEventListener("change", function() {
+    if(report_type.value == "recon")
+    {
+      $("#report_info_vuln_div").hide();
     }
-  }
-
-$('input[name="reportType"]').on('change', function() {
-  if (this.value === 'recon') {
-    $('input[name="excludeInfoFindings"]').prop('disabled', true);
-  } else {
-    $('input[name="excludeInfoFindings"]').prop('disabled', false);
-  }
+    else{
+      $("#report_info_vuln_div").show();
+    }
 });
 
-function initiate_report(id, has_subdomain_scan, has_vulnerability_scan, domain_name) {
-  console.log(has_subdomain_scan, has_vulnerability_scan, domain_name);
-  //select full report type by default
-  $('input[name="reportType"][value="full"]').prop('checked', true);
-  $('input[name="excludeInfoFindings"]').prop('checked', true);
-  $('#templateSelect').val('modern');
-  $('#generateReportModal').modal('show');
-  if (has_subdomain_scan) {
-    $('input[name="reportType"][value="recon"]').prop('disabled', false);
-  } else {
-    $('input[name="reportType"][value="recon"]').prop('disabled', true);
+  function initiate_report(url, id, is_subdomain_scan, is_vulnerability_scan, is_port_scan, domain_name) {
+    $('#generateReportModal').modal('show');
+    $('#report_alert_message').empty();
+    $('#report_type_select').empty();
+    if (is_subdomain_scan == 'True'  && is_vulnerability_scan == 'True' && is_port_scan == 'True') {
+      $('#report_alert_message').append(`
+        <b>Full Scan</b> will include both Reconnaissance, Vulnerability and Port Scan Reports.<br>
+        `);
+
+        $('#report_type_select').append($('<option>', {
+          value: 'full',
+          text: 'Full Scan Report'
+        }));
+    }
+
+    if (is_subdomain_scan == 'True') {
+      // eligible for reconnaissance report
+      $('#report_alert_message').append(`
+        <b>Reconnaissance Report</b> will only include Assets Discovered Section.<br>
+        `);
+        $('#report_type_select').append($('<option>', {
+          value: 'recon',
+          text: 'Reconnaissance Report'
+        }));
+      }
+
+    if (is_vulnerability_scan == 'True'){
+      // eligible for vulnerability report
+      $('#report_alert_message').append(`
+        <b>Vulnerability Report</b> will only include details of Vulnerabilities Identified.<br>
+        `);
+        $('#report_type_select').append($('<option>', {
+          value: 'vulnerability',
+          text: 'Vulnerability Report'
+        }));
+    }
+
+    if (is_port_scan == 'True'){
+      // eligible for port scan report
+      $('#report_alert_message').append(`
+        <b>Port Scan Report</b> will only include details of Ports Scanned.
+        `);
+        $('#report_type_select').append($('<option>', {
+          value: 'port_scan',
+          text: 'Port Scan Report'
+        }));
+    }
+    $('#generateReportButton').attr('onClick', `generate_report('${url}', ${id}, '${domain_name}')`);
+    $('#previewReportButton').attr('onClick', `preview_report('${url}', ${id}, '${domain_name}')`);
   }
 
-  if (has_vulnerability_scan) {
-    $('input[name="reportType"][value="vuln"]').prop('disabled', false);
-  } else {
-    $('input[name="reportType"][value="vuln"]').prop('disabled', true);
+  function preview_report(url, id, domain_name){
+    var report_type = $("#report_type_select option:selected").val();
+    var url = `${url}?report_type=${report_type}`;
+    if ($('#report_ignore_info_vuln').is(":checked")) {
+      url += `&ignore_info_vuln`
+    }
+    $('#generateReportModal').modal('hide');
+    window.open(url, '_blank').focus();
   }
 
-  $('#generateReportBtn').attr('onClick', `generate_report(${id}, '${domain_name}')`);
-  $('#previewReportBtn').attr('onClick', `preview_report(${id}, '${domain_name}')`);
-}
-
-function preview_report(id, domain_name){
-  var report_type = $('input[name="reportType"]:checked').val();
-  var is_ignore_info_vuln = $('#excludeInfoFindings').is(":checked");
-  var report_template = $('#templateSelect').val();
-  var url = `/scan/create_report/${id}?report_type=${report_type}`;
-  url += `&report_template=${report_template}`;
-  if (is_ignore_info_vuln) {
-    url += `&ignore_info_vuln`
-  }
-  $('#generateReportModal').modal('hide');
-  window.open(url, '_blank').focus();
-}
-
-  function generate_report(id, domain_name) {
-    var report_type = $('input[name="reportType"]:checked').val();
-    var is_ignore_info_vuln = $('#excludeInfoFindings').is(":checked");
-    var report_template = $('#templateSelect').val();
-    var url = `/scan/create_report/${id}?report_type=${report_type}&download`;
-    url += `&report_template=${report_template}`;
-    if (is_ignore_info_vuln) {
+  function generate_report(url, id, domain_name) {
+    var report_type = $("#report_type_select option:selected").val();
+    var url = `${url}?report_type=${report_type}&download`;
+    if ($('#report_ignore_info_vuln').is(":checked")) {
       url += `&ignore_info_vuln`
     }
     $('#generateReportModal').modal('hide');

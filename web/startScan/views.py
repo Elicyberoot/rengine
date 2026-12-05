@@ -1,27 +1,36 @@
-import markdown
+import markdown, json
 
 from celery import group
+from pathlib import Path
 from weasyprint import HTML, CSS
-from datetime import datetime
+from datetime import datetime, timedelta
 from django.contrib import messages
-from django.db.models import Count, Case, When, IntegerField
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db.models import Count
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import get_template
 from django.urls import reverse
 from django.utils import timezone
-from django_celery_beat.models import (ClockedSchedule, IntervalSchedule, PeriodicTask)
+from django.utils.html import mark_safe
+from django_celery_beat.models import ClockedSchedule, IntervalSchedule, PeriodicTask
 from rolepermissions.decorators import has_permission_decorator
+from django.db.models.functions import Lower
 
-
+from api.serializers import IpSerializer
 from reNgine.celery import app
-from reNgine.charts import *
-from reNgine.common_func import *
-from reNgine.definitions import ABORTED_TASK, SUCCESS_TASK
-from reNgine.tasks import create_scan_activity, initiate_scan, run_command
-from scanEngine.models import EngineType
-from startScan.models import *
-from targetApp.models import *
+from reNgine.utilities.database import create_scan_activity, create_scan_object
+from reNgine.utilities.subdomain import get_interesting_subdomains
+from reNgine.utilities.data import safe_int_cast
+from celery.utils.log import get_task_logger
+
+logger = get_task_logger(__name__)
+from reNgine.settings import RENGINE_RESULTS
+from reNgine.definitions import ABORTED_TASK, SUCCESS_TASK, RUNNING_TASK, LIVE_SCAN, SCHEDULED_SCAN, PERM_INITATE_SCANS_SUBSCANS, PERM_MODIFY_SCAN_RESULTS, PERM_MODIFY_SCAN_REPORT, PERM_MODIFY_SYSTEM_CONFIGURATIONS, FOUR_OH_FOUR_URL
+from reNgine.tasks import initiate_scan, run_command
+from scanEngine.models import EngineType, VulnerabilityReportSetting
+from startScan.models import ScanHistory, SubScan, Email, Employee, Subdomain, EndPoint, Vulnerability, VulnerabilityTags, IpAddress, CountryISO, ScanActivity, CveId, CweId
+from targetApp.models import Domain, Organization
 
 
 def scan_history(request, slug):
@@ -35,14 +44,15 @@ def subscan_history(request, slug):
     context = {'scan_history_active': 'active', "subscans": subscans}
     return render(request, 'startScan/subscan_history.html', context)
 
-
 def detail_scan(request, id, slug):
     ctx = {}
 
     # Get scan objects
     scan = get_object_or_404(ScanHistory, id=id)
-    domain_id = scan.domain.id
-    scan_engines = EngineType.objects.order_by('engine_name').all()
+    domain_id = safe_int_cast( scan.domain.id)
+    scan_engines = EngineType.objects.annotate(
+        lower_name=Lower('engine_name')
+    ).order_by('lower_name')
     recent_scans = ScanHistory.objects.filter(domain__id=domain_id)
     last_scans = (
         ScanHistory.objects
@@ -57,9 +67,29 @@ def detail_scan(request, id, slug):
     employees = Employee.objects.filter(employees__in=[scan])
     subdomains = Subdomain.objects.filter(scan_history=scan)
     endpoints = EndPoint.objects.filter(scan_history=scan)
-    vulns = Vulnerability.objects.filter(scan_history=scan)
+    
+    # Optimize vulnerability queries with prefetch_related to avoid N+1 queries
+    vulns = Vulnerability.objects.filter(scan_history=scan).prefetch_related(
+        'cve_ids',
+        'cwe_ids', 
+        'tags',
+        'subdomain',
+        'endpoint',
+        'target_domain'
+    )
+    
     vulns_tags = VulnerabilityTags.objects.filter(vuln_tags__in=vulns)
-    ip_addresses = IpAddress.objects.filter(ip_addresses__in=subdomains)
+    ip_addresses = IpAddress.objects.filter(
+        ip_addresses__in=subdomains
+    ).distinct('address')
+    ip_serializer = IpSerializer(
+        ip_addresses.all(), 
+        many=True, 
+        context={
+            'scan_id': id,
+            'target_id': domain_id
+        }
+    )
     geo_isos = CountryISO.objects.filter(ipaddress__in=ip_addresses)
     scan_activity = ScanActivity.objects.filter(scan_of__id=id).order_by('time')
     cves = CveId.objects.filter(cve_ids__in=vulns)
@@ -116,7 +146,7 @@ def detail_scan(request, id, slug):
         subdomains
         .values('name')
         .distinct()
-        .filter(http_status__exact=200)
+        .filter(http_status__gt=0)
         .count()
     )
     important_count = (
@@ -136,7 +166,7 @@ def detail_scan(request, id, slug):
     )
     endpoint_alive_count = (
         endpoints
-        .filter(http_status__exact=200) # TODO: use is_alive() func as it's more precise
+        .filter(http_status__gt=0) # TODO: use is_alive() func as it's more precise
         .values('http_url')
         .distinct()
         .count()
@@ -168,6 +198,7 @@ def detail_scan(request, id, slug):
         'scan_history_id': id,
         'history': scan,
         'scan_activity': scan_activity,
+        'ip_addresses': json.dumps(ip_serializer.data, cls=DjangoJSONEncoder),
         'subdomain_count': subdomain_count,
         'alive_count': alive_count,
         'important_count': important_count,
@@ -217,8 +248,10 @@ def detail_scan(request, id, slug):
 
 def all_subdomains(request, slug):
     subdomains = Subdomain.objects.filter(target_domain__project__slug=slug)
-    scan_engines = EngineType.objects.order_by('engine_name').all()
-    alive_subdomains = subdomains.filter(http_status__exact=200) # TODO: replace this with is_alive() function
+    scan_engines = EngineType.objects.annotate(
+        lower_name=Lower('engine_name')
+    ).order_by('lower_name')
+    alive_subdomains = subdomains.filter(http_status__gt=0) # TODO: replace this with is_alive() function
     important_subdomains = (
         subdomains
         .filter(is_important=True)
@@ -239,12 +272,10 @@ def all_subdomains(request, slug):
 def detail_vuln_scan(request, slug, id=None):
     if id:
         history = get_object_or_404(ScanHistory, id=id)
-        history.filter(domain__project__slug=slug)
         context = {'scan_history_id': id, 'history': history}
     else:
         context = {'vuln_scan_active': 'true'}
     return render(request, 'startScan/vulnerabilities.html', context)
-
 
 def all_endpoints(request, slug):
     context = {
@@ -252,7 +283,7 @@ def all_endpoints(request, slug):
     }
     return render(request, 'startScan/endpoints.html', context)
 
-@has_permission_decorator(PERM_INITATE_SCANS_SUBSCANS, redirect_url=FOUR_OH_FOUR_URL)
+
 def start_scan_ui(request, slug, domain_id):
     domain = get_object_or_404(Domain, id=domain_id)
     if request.method == "POST":
@@ -261,13 +292,15 @@ def start_scan_ui(request, slug, domain_id):
         subdomains_in = [s.rstrip() for s in subdomains_in if s]
         subdomains_out = request.POST['outOfScopeSubdomainTextarea'].split()
         subdomains_out = [s.rstrip() for s in subdomains_out if s]
-        starting_point_path = request.POST['startingPointPath'].strip()
-        excluded_paths = request.POST['excludedPaths'] # string separated by ,
-        # split excluded paths by ,
-        excluded_paths = [path.strip() for path in excluded_paths.split(',')]
+        paths = request.POST['filterPath'].split()
+        filterPath = [s.rstrip() for s in paths if s]
+        if len(filterPath) > 0:
+            filterPath = filterPath[0]
+        else:
+            filterPath = ''
 
         # Get engine type
-        engine_id = request.POST['scan_mode']
+        engine_id = safe_int_cast(request.POST['scan_mode'])
 
         # Create ScanHistory object
         scan_history_id = create_scan_object(
@@ -283,11 +316,10 @@ def start_scan_ui(request, slug, domain_id):
             'domain_id': domain.id,
             'engine_id': engine_id,
             'scan_type': LIVE_SCAN,
-            'results_dir': '/usr/src/scan_results',
+            'results_dir': RENGINE_RESULTS,
             'imported_subdomains': subdomains_in,
             'out_of_scope_subdomains': subdomains_out,
-            'starting_point_path': starting_point_path,
-            'excluded_paths': excluded_paths,
+            'url_filter': filterPath,
             'initiated_by_id': request.user.id
         }
         initiate_scan.apply_async(kwargs=kwargs)
@@ -301,45 +333,19 @@ def start_scan_ui(request, slug, domain_id):
         return HttpResponseRedirect(reverse('scan_history', kwargs={'slug': slug}))
 
     # GET request
-
-    is_rescan = request.GET.get('rescan', 'false').lower() == 'true'
-    history_id = request.GET.get('history_id', None)
-
-    # default values
-    subdomains_in = []
-    subdomains_out = []
-    starting_point_path = None
-    excluded_paths = []
-    selected_engine_id = None
-
-    if is_rescan and history_id:
-        previous_scan = get_object_or_404(ScanHistory, id=history_id)
-        selected_engine_id = getattr(previous_scan.scan_type, 'id', None)
-        subdomains_in = getattr(previous_scan, 'cfg_imported_subdomains', None)
-        subdomains_out = getattr(previous_scan, 'cfg_out_of_scope_subdomains', None)
-        starting_point_path = getattr(previous_scan, 'cfg_starting_point_path', None)
-        excluded_paths = getattr(previous_scan, 'cfg_excluded_paths', None)
-
-    engines = EngineType.objects.order_by('engine_name')
-    custom_engines_count = (
+    engine = EngineType.objects.annotate(
+        lower_name=Lower('engine_name')
+    ).order_by('lower_name')
+    custom_engine_count = (
         EngineType.objects
         .filter(default_engine=False)
         .count()
     )
-    excluded_paths = ','.join(DEFAULT_EXCLUDED_PATHS) if not excluded_paths else ','.join(excluded_paths)
-
-    # context values
     context = {
         'scan_history_active': 'active',
         'domain': domain,
-        'engines': engines,
-        'custom_engines_count': custom_engines_count,
-        'excluded_paths': excluded_paths,
-        'subdomains_in': subdomains_in,
-        'subdomains_out': subdomains_out,
-        'starting_point_path': starting_point_path,
-        'selected_engine_id': selected_engine_id,
-    }
+        'engines': engine,
+        'custom_engine_count': custom_engine_count}
     return render(request, 'startScan/start_scan_ui.html', context)
 
 
@@ -350,20 +356,12 @@ def start_multiple_scan(request, slug):
         if request.POST.get('scan_mode', 0):
             # if scan mode is available, then start the scan
             # get engine type
-            engine_id = request.POST['scan_mode']
-            list_of_domain_ids = request.POST['domain_ids']
-            subdomains_in = request.POST['importSubdomainTextArea'].split()
-            subdomains_in = [s.rstrip() for s in subdomains_in if s]
-            subdomains_out = request.POST['outOfScopeSubdomainTextarea'].split()
-            subdomains_out = [s.rstrip() for s in subdomains_out if s]
-            starting_point_path = request.POST['startingPointPath'].strip()
-            excluded_paths = request.POST['excludedPaths'] # string separated by ,
-            # split excluded paths by ,
-            excluded_paths = [path.strip() for path in excluded_paths.split(',')]
+            engine_id = safe_int_cast( request.POST['scan_mode'])
+            list_of_domains = request.POST['list_of_domain_id']
 
             grouped_scans = []
 
-            for domain_id in list_of_domain_ids.split(","):
+            for domain_id in list_of_domains.split(","):
                 # Start the celery task
                 scan_history_id = create_scan_object(
                     host_id=domain_id,
@@ -377,12 +375,11 @@ def start_multiple_scan(request, slug):
                     'domain_id': domain_id,
                     'engine_id': engine_id,
                     'scan_type': LIVE_SCAN,
-                    'results_dir': '/usr/src/scan_results',
-                    'initiated_by_id': request.user.id,
-                    'imported_subdomains': subdomains_in,
-                    'out_of_scope_subdomains': subdomains_out,
-                    'starting_point_path': starting_point_path,
-                    'excluded_paths': excluded_paths,
+                    'results_dir': RENGINE_RESULTS,
+                    'initiated_by_id': request.user.id
+                    # TODO: Add this to multiple scan view
+                    # 'imported_subdomains': subdomains_in,
+                    # 'out_of_scope_subdomains': subdomains_out
                 }
 
                 _scan_task = initiate_scan.si(**kwargs)
@@ -418,18 +415,16 @@ def start_multiple_scan(request, slug):
         .filter(default_engine=False)
         .count()
     )
-    excluded_paths = ','.join(DEFAULT_EXCLUDED_PATHS)
     context = {
         'scan_history_active': 'active',
         'engines': engines,
         'domain_list': list_of_domain_name,
         'domain_ids': domain_ids,
-        'custom_engine_count': custom_engine_count,
-        'excluded_paths': excluded_paths
+        'custom_engine_count': custom_engine_count
     }
     return render(request, 'startScan/start_multiple_scan_ui.html', context)
 
-def export_subdomains(request, scan_id):
+def export_subdomains(request, slug, scan_id):
     subdomain_list = Subdomain.objects.filter(scan_history__id=scan_id)
     scan = ScanHistory.objects.get(id=scan_id)
     response_body = ""
@@ -444,7 +439,7 @@ def export_subdomains(request, scan_id):
     return response
 
 
-def export_endpoints(request, scan_id):
+def export_endpoints(request, slug, scan_id):
     endpoint_list = EndPoint.objects.filter(scan_history__id=scan_id)
     scan = ScanHistory.objects.get(id=scan_id)
     response_body = ""
@@ -459,7 +454,7 @@ def export_endpoints(request, scan_id):
     return response
 
 
-def export_urls(request, scan_id):
+def export_urls(request, slug, scan_id):
     urls_list = Subdomain.objects.filter(scan_history__id=scan_id)
     scan = ScanHistory.objects.get(id=scan_id)
     response_body = ""
@@ -476,7 +471,7 @@ def export_urls(request, scan_id):
 
 
 @has_permission_decorator(PERM_MODIFY_SCAN_RESULTS, redirect_url=FOUR_OH_FOUR_URL)
-def delete_scan(request, id):
+def delete_scan(request, slug, id):
     obj = get_object_or_404(ScanHistory, id=id)
     if request.method == "POST":
         delete_dir = obj.results_dir
@@ -499,16 +494,14 @@ def delete_scan(request, id):
 
 
 @has_permission_decorator(PERM_INITATE_SCANS_SUBSCANS, redirect_url=FOUR_OH_FOUR_URL)
-def stop_scan(request, id):
+def stop_scan(request, slug, id):
     if request.method == "POST":
         scan = get_object_or_404(ScanHistory, id=id)
+        scan.scan_status = ABORTED_TASK
+        scan.save()
         try:
             for task_id in scan.celery_ids:
                 app.control.revoke(task_id, terminate=True, signal='SIGKILL')
-            
-            # after celery task is stopped, update the scan status
-            scan.scan_status = ABORTED_TASK
-            scan.save()
             tasks = (
                 ScanActivity.objects
                 .filter(scan_of=scan)
@@ -516,11 +509,10 @@ def stop_scan(request, id):
                 .order_by('-pk')
             )
             for task in tasks:
-                app.control.revoke(task.celery_id, terminate=True, signal='SIGKILL')
                 task.status = ABORTED_TASK
                 task.time = timezone.now()
                 task.save()
-            create_scan_activity(scan.id, "Scan aborted", ABORTED_TASK)
+            create_scan_activity(scan.id, "Scan aborted", SUCCESS_TASK)
             response = {'status': True}
             messages.add_message(
                 request,
@@ -540,44 +532,6 @@ def stop_scan(request, id):
 
 
 @has_permission_decorator(PERM_INITATE_SCANS_SUBSCANS, redirect_url=FOUR_OH_FOUR_URL)
-def stop_scans(request, slug):
-    if request.method == "POST":
-        for key, value in request.POST.items():
-            if key == 'scan_history_table_length' or key == 'csrfmiddlewaretoken':
-                continue
-            scan = get_object_or_404(ScanHistory, id=value)
-            try:
-                for task_id in scan.celery_ids:
-                    app.control.revoke(task_id, terminate=True, signal='SIGKILL')
-                tasks = (
-                    ScanActivity.objects
-                    .filter(scan_of=scan)
-                    .filter(status=RUNNING_TASK)
-                    .order_by('-pk')
-                )
-                for task in tasks:
-                    app.control.revoke(task.celery_id, terminate=True, signal='SIGKILL')
-                    task.status = ABORTED_TASK
-                    task.time = timezone.now()
-                    task.save()
-                create_scan_activity(scan.id, "Scan aborted", ABORTED_TASK)
-                messages.add_message(
-                    request,
-                    messages.INFO,
-                    'Multiple scans successfully stopped!'
-                )
-            except Exception as e:
-                logger.error(e)
-                messages.add_message(
-                    request,
-                    messages.ERROR,
-                    f'Scans failed to stop ! Error: {str(e)}'
-                )
-    return HttpResponseRedirect(reverse('scan_history', kwargs={'slug': slug}))
-
-
-
-@has_permission_decorator(PERM_INITATE_SCANS_SUBSCANS, redirect_url=FOUR_OH_FOUR_URL)
 def schedule_scan(request, host_id, slug):
     domain = Domain.objects.get(id=host_id)
     if request.method == "POST":
@@ -589,10 +543,6 @@ def schedule_scan(request, host_id, slug):
         subdomains_in = [s.rstrip() for s in subdomains_in if s]
         subdomains_out = request.POST['outOfScopeSubdomainTextarea'].split()
         subdomains_out = [s.rstrip() for s in subdomains_out if s]
-        starting_point_path = request.POST['startingPointPath'].strip()
-        excluded_paths = request.POST['excludedPaths'] # string separated by ,
-        # split excluded paths by ,
-        excluded_paths = [path.strip() for path in excluded_paths.split(',')]
 
         # Get engine type
         engine = get_object_or_404(EngineType, id=engine_type)
@@ -623,8 +573,6 @@ def schedule_scan(request, host_id, slug):
                 'scan_type': SCHEDULED_SCAN,
                 'imported_subdomains': subdomains_in,
                 'out_of_scope_subdomains': subdomains_out,
-                'starting_point_path': starting_point_path,
-                'excluded_paths': excluded_paths,
                 'initiated_by_id': request.user.id
             }
             PeriodicTask.objects.create(
@@ -635,8 +583,15 @@ def schedule_scan(request, host_id, slug):
             )
         elif scheduled_mode == 'clocked':
             schedule_time = request.POST['scheduled_time']
+            timezone_offset = int(request.POST.get('timezone_offset', 0))
+            # Convert received hour in UTC
+            local_time = datetime.strptime(schedule_time, '%Y-%m-%d %H:%M')
+            # Adjust hour to UTC
+            utc_time = local_time + timedelta(minutes=timezone_offset)
+            # Make hour "aware" in UTC
+            utc_time = timezone.make_aware(utc_time, timezone.utc)
             clock, _ = ClockedSchedule.objects.get_or_create(
-                clocked_time=schedule_time)
+                clocked_time=utc_time)
             kwargs = {
                 'scan_history_id': 0,
                 'domain_id': host_id,
@@ -644,8 +599,6 @@ def schedule_scan(request, host_id, slug):
                 'scan_type': SCHEDULED_SCAN,
                 'imported_subdomains': subdomains_in,
                 'out_of_scope_subdomains': subdomains_out,
-                'starting_point_path': starting_point_path,
-                'excluded_paths': excluded_paths,
                 'initiated_by_id': request.user.id
             }
             PeriodicTask.objects.create(
@@ -669,14 +622,11 @@ def schedule_scan(request, host_id, slug):
         .filter(default_engine=False)
         .count()
     )
-    excluded_paths = ','.join(DEFAULT_EXCLUDED_PATHS)
     context = {
         'scan_history_active': 'active',
         'domain': domain,
         'engines': engines,
-        'custom_engine_count': custom_engine_count,
-        'excluded_paths': excluded_paths
-    }
+        'custom_engine_count': custom_engine_count}
     return render(request, 'startScan/schedule_scan_ui.html', context)
 
 
@@ -694,7 +644,7 @@ def scheduled_scan_view(request, slug):
 
 
 @has_permission_decorator(PERM_MODIFY_SCAN_RESULTS, redirect_url=FOUR_OH_FOUR_URL)
-def delete_scheduled_task(request, id):
+def delete_scheduled_task(request, slug, id):
     task_object = get_object_or_404(PeriodicTask, id=id)
     if request.method == "POST":
         task_object.delete()
@@ -713,25 +663,7 @@ def delete_scheduled_task(request, id):
 
 
 @has_permission_decorator(PERM_MODIFY_SCAN_RESULTS, redirect_url=FOUR_OH_FOUR_URL)
-def delete_scheduled_scans(request, slug):
-    if request.method == "POST":
-        for key, value in request.POST.items():
-            if 'task' in key or key == 'csrfmiddlewaretoken':
-                continue
-            try:
-                scan = get_object_or_404(PeriodicTask, id=value)
-                scan.delete()
-            except Exception as e:
-                logger.error(e)
-        messages.add_message(
-            request,
-            messages.INFO,
-            'Multiple scheduled scans successfully deleted!')
-        return HttpResponseRedirect(reverse('scheduled_scan_view', kwargs={'slug': slug}))
-
-
-@has_permission_decorator(PERM_MODIFY_SCAN_RESULTS, redirect_url=FOUR_OH_FOUR_URL)
-def change_scheduled_task_status(request, id):
+def change_scheduled_task_status(request, slug, id):
     if request.method == 'POST':
         task = PeriodicTask.objects.get(id=id)
         task.enabled = not task.enabled
@@ -739,7 +671,7 @@ def change_scheduled_task_status(request, id):
     return HttpResponse('')
 
 
-def change_vuln_status(request, id):
+def change_vuln_status(request, slug, id):
     if request.method == 'POST':
         vuln = Vulnerability.objects.get(id=id)
         vuln.open_status = not vuln.open_status
@@ -748,9 +680,9 @@ def change_vuln_status(request, id):
 
 
 @has_permission_decorator(PERM_MODIFY_SYSTEM_CONFIGURATIONS, redirect_url=FOUR_OH_FOUR_URL)
-def delete_all_scan_results(request):
+def delete_all_scan_results(request, slug):
     if request.method == 'POST':
-        ScanHistory.objects.all().delete()
+        ScanHistory.objects.filter(project__slug=slug).delete()
         messageData = {'status': 'true'}
         messages.add_message(
             request,
@@ -760,9 +692,11 @@ def delete_all_scan_results(request):
 
 
 @has_permission_decorator(PERM_MODIFY_SYSTEM_CONFIGURATIONS, redirect_url=FOUR_OH_FOUR_URL)
-def delete_all_screenshots(request):
+def delete_all_screenshots(request, slug):
     if request.method == 'POST':
-        run_command('rm -rf /usr/src/scan_results/*')
+        domains = Domain.objects.filter(project__slug=slug)
+        for domain in domains:
+            run_command(f'rm -rf {str(Path(RENGINE_RESULTS) / domain.name)}')
         messageData = {'status': 'true'}
         messages.add_message(
             request,
@@ -784,16 +718,7 @@ def visualise(request, id):
 def start_organization_scan(request, id, slug):
     organization = get_object_or_404(Organization, id=id)
     if request.method == "POST":
-        engine_id = request.POST['scan_mode']
-
-        subdomains_in = request.POST['importSubdomainTextArea'].split()
-        subdomains_in = [s.rstrip() for s in subdomains_in if s]
-        subdomains_out = request.POST['outOfScopeSubdomainTextarea'].split()
-        subdomains_out = [s.rstrip() for s in subdomains_out if s]
-        starting_point_path = request.POST['startingPointPath'].strip()
-        excluded_paths = request.POST['excludedPaths'] # string separated by ,
-        # split excluded paths by ,
-        excluded_paths = [path.strip() for path in excluded_paths.split(',')]
+        engine_id = safe_int_cast( request.POST['scan_mode'])
 
         # Start Celery task for each organization's domains
         for domain in organization.get_domains():
@@ -809,12 +734,11 @@ def start_organization_scan(request, id, slug):
                 'domain_id': domain.id,
                 'engine_id': engine_id,
                 'scan_type': LIVE_SCAN,
-                'results_dir': '/usr/src/scan_results',
+                'results_dir': RENGINE_RESULTS,
                 'initiated_by_id': request.user.id,
-                'imported_subdomains': subdomains_in,
-                'out_of_scope_subdomains': subdomains_out,
-                'starting_point_path': starting_point_path,
-                'excluded_paths': excluded_paths,
+                # TODO: Add this to multiple scan view
+                # 'imported_subdomains': subdomains_in,
+                # 'out_of_scope_subdomains': subdomains_out
             }
             initiate_scan.apply_async(kwargs=kwargs)
             scan.save()
@@ -829,20 +753,18 @@ def start_organization_scan(request, id, slug):
         return HttpResponseRedirect(reverse('scan_history', kwargs={'slug': slug}))
 
     # GET request
-    engine = EngineType.objects.order_by('engine_name')
+    engine = EngineType.objects.annotate(
+        lower_name=Lower('engine_name')
+    ).order_by('lower_name')
     custom_engine_count = EngineType.objects.filter(default_engine=False).count()
     domain_list = organization.get_domains()
-    excluded_paths = ','.join(DEFAULT_EXCLUDED_PATHS)
-
     context = {
         'organization_data_active': 'true',
         'list_organization_li': 'active',
         'organization': organization,
         'engines': engine,
         'domain_list': domain_list,
-        'custom_engine_count': custom_engine_count,
-        'excluded_paths': excluded_paths
-    }
+        'custom_engine_count': custom_engine_count}
     return render(request, 'organization/start_scan.html', context)
 
 
@@ -852,18 +774,7 @@ def schedule_organization_scan(request, slug, id):
     if request.method == "POST":
         engine_type = int(request.POST['scan_mode'])
         engine = get_object_or_404(EngineType, id=engine_type)
-
-        # post vars
         scheduled_mode = request.POST['scheduled_mode']
-        subdomains_in = request.POST['importSubdomainTextArea'].split()
-        subdomains_in = [s.rstrip() for s in subdomains_in if s]
-        subdomains_out = request.POST['outOfScopeSubdomainTextarea'].split()
-        subdomains_out = [s.rstrip() for s in subdomains_out if s]
-        starting_point_path = request.POST['startingPointPath'].strip()
-        excluded_paths = request.POST['excludedPaths'] # string separated by ,
-        # split excluded paths by ,
-        excluded_paths = [path.strip() for path in excluded_paths.split(',')]
-
         for domain in organization.get_domains():
             timestr = str(datetime.strftime(timezone.now(), '%Y_%m_%d_%H_%M_%S'))
             task_name = f'{engine.engine_name} for {domain.name}: {timestr}'
@@ -894,11 +805,8 @@ def schedule_organization_scan(request, slug, id):
                     'engine_id': engine.id,
                     'scan_history_id': 0,
                     'scan_type': SCHEDULED_SCAN,
-                    'initiated_by_id': request.user.id,
-                    'imported_subdomains': subdomains_in,
-                    'out_of_scope_subdomains': subdomains_out,
-                    'starting_point_path': starting_point_path,
-                    'excluded_paths': excluded_paths,
+                    'imported_subdomains': None,
+                    'initiated_by_id': request.user.id
                 })
                 PeriodicTask.objects.create(
                     interval=schedule,
@@ -918,11 +826,8 @@ def schedule_organization_scan(request, slug, id):
                     'engine_id': engine.id,
                     'scan_history_id': 0,
                     'scan_type': LIVE_SCAN,
-                    'initiated_by_id': request.user.id,
-                    'imported_subdomains': subdomains_in,
-                    'out_of_scope_subdomains': subdomains_out,
-                    'starting_point_path': starting_point_path,
-                    'excluded_paths': excluded_paths,
+                    'imported_subdomains': None,
+                    'initiated_by_id': request.user.id
                 })
                 PeriodicTask.objects.create(clocked=clock,
                     one_off=True,
@@ -941,16 +846,16 @@ def schedule_organization_scan(request, slug, id):
         return HttpResponseRedirect(reverse('scheduled_scan_view', kwargs={'slug': slug}))
 
     # GET request
-    engine = EngineType.objects
+    engine = EngineType.objects.annotate(
+        lower_name=Lower('engine_name')
+    ).order_by('lower_name')
     custom_engine_count = EngineType.objects.filter(default_engine=False).count()
-    excluded_paths = ','.join(DEFAULT_EXCLUDED_PATHS)
     context = {
         'scan_history_active': 'active',
         'organization': organization,
         'domain_list': organization.get_domains(),
         'engines': engine,
-        'custom_engine_count': custom_engine_count,
-        'excluded_paths': excluded_paths
+        'custom_engine_count': custom_engine_count
     }
     return render(request, 'organization/schedule_scan_ui.html', context)
 
@@ -968,7 +873,7 @@ def delete_scans(request, slug):
         messages.add_message(
             request,
             messages.INFO,
-            'Multiple scans successfully deleted!')
+            'All Scans deleted!')
     return HttpResponseRedirect(reverse('scan_history', kwargs={'slug': slug}))
 
 
@@ -983,13 +888,11 @@ def customize_report(request, id):
 
 
 @has_permission_decorator(PERM_MODIFY_SCAN_REPORT, redirect_url=FOUR_OH_FOUR_URL)
-def create_report(request, id):
+def create_report(request, slug, id):
     primary_color = '#FFB74D'
     secondary_color = '#212121'
     # get report type
     report_type = request.GET['report_type'] if 'report_type' in request.GET  else 'full'
-    report_template = request.GET['report_template'] if 'report_template' in request.GET else 'default'
-
     is_ignore_info_vuln = True if 'ignore_info_vuln' in request.GET else False
     if report_type == 'recon':
         show_recon = True
@@ -1041,38 +944,19 @@ def create_report(request, id):
         .filter(scan_history__id=id)
         .values('name')
         .distinct()
-        .filter(http_status__exact=200)
+        .filter(http_status__gt=0)
         .count()
     )
     interesting_subdomains = get_interesting_subdomains(scan_history=id)
-    interesting_subdomains = interesting_subdomains.annotate(
-        sort_order=Case(
-            When(http_status__gte=200, http_status__lt=300, then=1),
-            When(http_status__gte=300, http_status__lt=400, then=2),
-            When(http_status__gte=400, http_status__lt=500, then=3),
-            default=4,
-            output_field=IntegerField(),
-        )
-    ).order_by('sort_order', 'http_status')
-
-    subdomains = subdomains.annotate(
-        sort_order=Case(
-            When(http_status__gte=200, http_status__lt=300, then=1),
-            When(http_status__gte=300, http_status__lt=400, then=2),
-            When(http_status__gte=400, http_status__lt=500, then=3),
-            default=4,
-            output_field=IntegerField(),
-        )
-    ).order_by('sort_order', 'http_status')
-
-
-
-
     ip_addresses = (
         IpAddress.objects
         .filter(ip_addresses__in=subdomains)
+        .prefetch_related(
+            'ports',
+        )
         .distinct()
     )
+    
     data = {
         'scan_object': scan,
         'unique_vulnerabilities': unique_vulns,
@@ -1082,6 +966,7 @@ def create_report(request, id):
         'interesting_subdomains': interesting_subdomains,
         'subdomains': subdomains,
         'ip_addresses': ip_addresses,
+        'ip_addresses_count': ip_addresses.count(),
         'show_recon': show_recon,
         'show_vuln': show_vuln,
         'report_name': report_name,
@@ -1126,17 +1011,51 @@ def create_report(request, id):
     data['primary_color'] = primary_color
     data['secondary_color'] = secondary_color
 
-    data['subdomain_http_status_chart'] = generate_subdomain_chart_by_http_status(subdomains)
-    data['vulns_severity_chart'] = generate_vulnerability_chart_by_severity(vulns) if vulns else ''
+    # Configure WeasyPrint with the necessary CSS styles
+    css = CSS(string='''
+        /* General styles */
+        body { font-family: Arial, sans-serif; }
+        
+        /* Styles for markdown */
+        h1, h2, h3, h4 { margin-top: 1em; }
+        ul, ol { margin-left: 2em; }
+        pre, code { 
+            background-color: #f5f5f5;
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+        }
+        
+        /* Styles for tables */
+        table { 
+            border-collapse: collapse;
+            width: 100%;
+            margin: 1em 0;
+        }
+        th, td {
+            border: 1px solid #ddd;
+            padding: 8px;
+            text-align: left;
+        }
+    ''')
 
-    if report_template == 'modern':
-        template = get_template('report/modern.html')
-    else:
-        template = get_template('report/default.html')
+    # Preprocess HTML/Markdown fields
+    for vuln in data['all_vulnerabilities']:
+        if vuln.description:
+            vuln.description = mark_safe(vuln.description)
+        if vuln.impact:
+            vuln.impact = mark_safe(vuln.impact)
+        if vuln.remediation:
+            vuln.remediation = mark_safe(vuln.remediation)
+        # Note: references are now handled by the parse_references template filter
 
+    template = get_template('report/template.html')
     html = template.render(data)
-    pdf = HTML(string=html).write_pdf()
-    # pdf = HTML(string=html).write_pdf(stylesheets=[CSS(string='@page { size: A4; margin: 0; }')])
+
+    # Generate the PDF with the CSS styles
+    pdf = HTML(string=html).write_pdf(
+        stylesheets=[css],
+        presentational_hints=True
+    )
 
     if 'download' in request.GET:
         response = HttpResponse(pdf, content_type='application/octet-stream')

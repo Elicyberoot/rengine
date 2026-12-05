@@ -176,14 +176,12 @@ class NotificationForm(forms.ModelForm):
 
     slack_hook_url = forms.CharField(
         required=False,
-        widget=forms.PasswordInput(
+        widget=forms.TextInput(
             attrs={
-                "class": "form-control h-100",
+                "class": "form-control",
                 "id": "slack_hook_url",
                 "placeholder": "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX",
-            },
-            render_value=True
-        ))
+            }))
 
     send_to_lark = forms.BooleanField(
         required=False,
@@ -195,14 +193,12 @@ class NotificationForm(forms.ModelForm):
 
     lark_hook_url = forms.CharField(
         required=False,
-        widget=forms.PasswordInput(
+        widget=forms.TextInput(
             attrs={
-                "class": "form-control h-100",
+                "class": "form-control",
                 "id": "lark_hook_url",
                 "placeholder": "https://open.larksuite.com/open-apis/bot/v2/hook/XXXXXXXXXXXXXXXXXXXXXXXX",
-            },
-            render_value=True
-        ))
+            }))
 
     send_to_discord = forms.BooleanField(
         required=False,
@@ -214,14 +210,12 @@ class NotificationForm(forms.ModelForm):
 
     discord_hook_url = forms.CharField(
         required=False,
-        widget=forms.PasswordInput(
+        widget=forms.TextInput(
             attrs={
-                "class": "form-control h-100",
+                "class": "form-control",
                 "id": "discord_hook_url",
                 "placeholder": "https://discord.com/api/webhooks/000000000000000000/XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
-            },
-            render_value=True
-        ))
+            }))
 
     send_to_telegram = forms.BooleanField(
         required=False,
@@ -233,25 +227,21 @@ class NotificationForm(forms.ModelForm):
 
     telegram_bot_token = forms.CharField(
         required=False,
-        widget=forms.PasswordInput(
+        widget=forms.TextInput(
             attrs={
-                "class": "form-control h-100",
+                "class": "form-control",
                 "id": "telegram_bot_token",
                 "placeholder": "Bot Token",
-            },
-            render_value=True
-        ))
+            }))
 
     telegram_bot_chat_id = forms.CharField(
         required=False,
-        widget=forms.PasswordInput(
+        widget=forms.TextInput(
             attrs={
-                "class": "form-control h-100",
+                "class": "form-control",
                 "id": "telegram_bot_chat_id",
                 "placeholder": "Bot Chat ID",
-            },
-            render_value=True
-        ))
+            }))
 
     send_scan_status_notif = forms.BooleanField(
         required=False,
@@ -398,12 +388,22 @@ class HackeroneForm(forms.ModelForm):
         model = Hackerone
         fields = '__all__'
 
-    send_report = forms.BooleanField(
-        required=False,
-        widget=forms.CheckboxInput(
+    username = forms.CharField(
+        required=True,
+        widget=forms.TextInput(
             attrs={
-                "class": "form-check-input",
-                "id": "send_report",
+                "class": "form-control form-control-lg",
+                "id": "username",
+                "placeholder": "Your Hackerone Username",
+            }))
+
+    api_key = forms.CharField(
+        required=True,
+        widget=forms.TextInput(
+            attrs={
+                "class": "form-control form-control-lg",
+                "id": "api_key",
+                "placeholder": "Hackerone API Token",
             }))
 
     send_critical = forms.BooleanField(
@@ -441,7 +441,6 @@ class HackeroneForm(forms.ModelForm):
         self.initial['username'] = key.username
         self.initial['api_key'] = key.api_key
 
-        self.initial['send_report'] = key.send_report
         self.initial['send_critical'] = key.send_critical
         self.initial['send_high'] = key.send_high
         self.initial['send_medium'] = key.send_medium
@@ -449,7 +448,6 @@ class HackeroneForm(forms.ModelForm):
         self.initial['report_template'] = key.report_template
 
     def set_initial(self):
-        self.initial['send_report'] = False
         self.initial['send_critical'] = True
         self.initial['send_high'] = True
         self.initial['send_medium'] = False
@@ -593,7 +591,7 @@ class ReportForm(forms.ModelForm):
         self.initial['secondary_color'] = '#212121'
         self.initial['executive_summary_description'] = '''On **{scan_date}**, **{target_name}** engaged **{company_name}** to perform a security audit on their Web application.
 
-**{company_name}** performed both Security Audit and Reconnaissance using automated tool reNgine. https://github.com/yogeshojha/rengine .
+**{company_name}** performed both Security Audit and Reconnaissance using automated tool reNgine. https://github.com/Security-Tools-Alliance/rengine-ng/.
 
 ## Observations
 

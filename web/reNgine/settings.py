@@ -1,12 +1,12 @@
 import environ
-
-env = environ.FileAwareEnv()
-
 import mimetypes
 import os
+from pathlib import Path
 
 from reNgine.init import first_run
-from reNgine.utilities import RengineTaskFormatter
+from reNgine.utilities.logging import RengineTaskFormatter
+
+env = environ.FileAwareEnv()
 
 mimetypes.add_type("text/javascript", ".js", True)
 mimetypes.add_type("text/css", ".css", True)
@@ -17,46 +17,43 @@ mimetypes.add_type("text/css", ".css", True)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Take environment variables from .env file
-environ.Env.read_env(os.path.join(BASE_DIR, os.pardir, '.env'))
-
 # Root env vars
-RENGINE_HOME = env('RENGINE_HOME', default='/usr/src/app')
-RENGINE_RESULTS = env('RENGINE_RESULTS', default=f'{RENGINE_HOME}/scan_results')
+RENGINE_HOME = env('RENGINE_HOME', default=str(Path.home() / 'rengine'))
+RENGINE_RESULTS = env('RENGINE_RESULTS', default=str(Path.home() / 'scan_results'))
+RENGINE_CUSTOM_ENGINES = env('RENGINE_CUSTOM_ENGINES', default=str(Path.home() / 'custom_engines'))
+RENGINE_WORDLISTS = env('RENGINE_WORDLISTS', default=str(Path.home() / 'wordlists'))
+RENGINE_TOOL_PATH = env('RENGINE_TOOL_PATH', default=str(Path.home() / 'tools'))
+RENGINE_TOOL_GITHUB_PATH = env('RENGINE_TOOL_GITHUB_PATH', default=str(Path(RENGINE_TOOL_PATH) / '.github'))
+
 RENGINE_CACHE_ENABLED = env.bool('RENGINE_CACHE_ENABLED', default=False)
 RENGINE_RECORD_ENABLED = env.bool('RENGINE_RECORD_ENABLED', default=True)
 RENGINE_RAISE_ON_ERROR = env.bool('RENGINE_RAISE_ON_ERROR', default=False)
 
+with open(Path(RENGINE_HOME) / 'reNgine' / 'version.txt', 'r', encoding="utf-8") as f:
+    RENGINE_CURRENT_VERSION = f.read().strip()
+
+# Debug env vars
+UI_DEBUG = bool(int(os.environ.get('UI_DEBUG', '0')))
+UI_REMOTE_DEBUG = bool(int(os.environ.get('UI_REMOTE_DEBUG', '0')))
+UI_REMOTE_DEBUG_PORT = int(os.environ.get('UI_REMOTE_DEBUG_PORT', 5678))
+CELERY_DEBUG = bool(int(os.environ.get('CELERY_DEBUG', '0')))
+CELERY_REMOTE_DEBUG = bool(int(os.environ.get('CELERY_REMOTE_DEBUG', '0')))
+CELERY_REMOTE_DEBUG_PORT = int(os.environ.get('CELERY_REMOTE_DEBUG_PORT', 5679))
+
 # Common env vars
-DEBUG = env.bool('DEBUG', default=False)
+DEBUG = env.bool('UI_DEBUG', default=False)
 DOMAIN_NAME = env('DOMAIN_NAME', default='localhost:8000')
 TEMPLATE_DEBUG = env.bool('TEMPLATE_DEBUG', default=False)
 SECRET_FILE = os.path.join(RENGINE_HOME, 'secret')
-DEFAULT_ENABLE_HTTP_CRAWL = env.bool('DEFAULT_ENABLE_HTTP_CRAWL', default=True)
 DEFAULT_RATE_LIMIT = env.int('DEFAULT_RATE_LIMIT', default=150) # requests / second
 DEFAULT_HTTP_TIMEOUT = env.int('DEFAULT_HTTP_TIMEOUT', default=5) # seconds
 DEFAULT_RETRIES = env.int('DEFAULT_RETRIES', default=1)
 DEFAULT_THREADS = env.int('DEFAULT_THREADS', default=30)
-DEFAULT_GET_GPT_REPORT = env.bool('DEFAULT_GET_GPT_REPORT', default=True)
+DEFAULT_GET_LLM_REPORT = env.bool('DEFAULT_GET_LLM_REPORT', default=True)
 
 # Globals
 ALLOWED_HOSTS = ['*']
 SECRET_KEY = first_run(SECRET_FILE, BASE_DIR)
-
-# Rengine version
-# reads current version from a file called .version
-VERSION_FILE = os.path.join(BASE_DIR, '.version')
-if os.path.exists(VERSION_FILE):
-    with open(VERSION_FILE, 'r') as f:
-        _version = f.read().strip()
-else:
-    _version = 'unknown'
-
-# removes v from _version if exists
-if _version.startswith('v'):
-    _version = _version[1:]
-
-RENGINE_CURRENT_VERSION = _version
 
 # Databases
 DATABASES = {
@@ -90,11 +87,14 @@ INSTALLED_APPS = [
     'scanEngine.apps.ScanengineConfig',
     'startScan.apps.StartscanConfig',
     'recon_note.apps.ReconNoteConfig',
+    'commonFilters.apps.CommonfiltersConfig',
     'django_ace',
     'django_celery_beat',
+    'django_extensions',
     'mathfilters',
     'drf_yasg',
-    'rolepermissions'
+    'rolepermissions',
+    'channels',
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -103,9 +103,10 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'login_required.middleware.LoginRequiredMiddleware',
+    'dashboard.middleware.SlugMiddleware',
+    'dashboard.middleware.ProjectAccessMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'reNgine.middleware.UserPreferencesMiddleware',
 ]
 TEMPLATES = [
     {
@@ -118,9 +119,9 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
-                'reNgine.context_processors.projects',
-                'reNgine.context_processors.version_context',
-                'reNgine.context_processors.user_preferences',
+                'reNgine.context_processors.version',
+                'reNgine.context_processors.misc',
+                'dashboard.context_processors.project_context', 
             ],
     },
 }]
@@ -172,7 +173,6 @@ USE_L10N = True
 USE_TZ = True
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = '/usr/src/scan_results/'
 FILE_UPLOAD_MAX_MEMORY_SIZE = 100000000
 FILE_UPLOAD_PERMISSIONS = 0o644
 STATIC_URL = '/staticfiles/'
@@ -189,9 +189,6 @@ LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'onboarding'
 LOGOUT_REDIRECT_URL = 'login'
 
-# Tool Location
-TOOL_LOCATION = '/usr/src/app/tools/'
-
 # Number of endpoints that have the same content_length
 DELETE_DUPLICATES_THRESHOLD = 10
 
@@ -206,6 +203,14 @@ CELERY_IGNORE_RESULTS = False
 CELERY_EAGER_PROPAGATES_EXCEPTIONS = True
 CELERY_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+
+'''
+Redis settings for distributed locking
+'''
+REDIS_HOST = env("REDIS_HOST", default="redis")
+REDIS_PORT = env("REDIS_PORT", default=6379)
+REDIS_DB = env("REDIS_DB", default=0)
+REDIS_PASSWORD = env("REDIS_PASSWORD", default=None)
 '''
 ROLES and PERMISSIONS
 '''
@@ -254,7 +259,7 @@ LOGGING = {
         'db': {
             'class': 'logging.handlers.RotatingFileHandler',
             'formatter': 'brief',
-            'filename': 'db.log',
+            'filename': str(Path.home() / 'db.log'),
             'maxBytes': 1024,
             'backupCount': 3
         },
@@ -263,6 +268,13 @@ LOGGING = {
             'formatter': 'simple',
             'filename': 'celery.log',
             'maxBytes': 1024 * 1024 * 100,  # 100 mb
+        },
+        'celery_beat': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'formatter': 'simple',
+            'filename': 'celery_beat.log',
+            'maxBytes': 1024 * 1024 * 100,  # 100 mb
+            'backupCount': 5,
         },
     },
     'formatters': {
@@ -278,22 +290,16 @@ LOGGING = {
         'simple': {
             'format': '%(levelname)s %(message)s',
             'datefmt': '%y %b %d, %H:%M:%S',
-        }
+        },
+        'migration': {
+            'format': '%(asctime)s [%(levelname)s] %(app)s: %(message)s (Migrations: %(migration_count)s)'
+        },
     },
     'loggers': {
         'django': {
             'handlers': ['file'],
-            'level': 'ERROR' if DEBUG else 'CRITICAL',
+            'level': 'ERROR' if UI_DEBUG else 'CRITICAL',
             'propagate': True,
-        },
-        '': {
-            'handlers': ['brief'],
-            'level': 'DEBUG' if DEBUG else 'INFO',
-            'propagate': False
-        },
-        'celery': {
-            'handlers': ['celery'],
-            'level': 'DEBUG' if DEBUG else 'ERROR',
         },
         'celery.app.trace': {
             'handlers': ['null'],
@@ -316,30 +322,68 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False
         },
-        'reNgine.tasks': {
+        'reNgine': {
             'handlers': ['task'],
-            'level': 'DEBUG' if DEBUG else 'INFO',
-            'propagate': False
+            'level': 'DEBUG' if CELERY_DEBUG else 'INFO',
+            'propagate': True  # Allow log messages to propagate to root logger
         },
-        'api.views': {
-            'handlers': ['console'],
-            'level': 'DEBUG' if DEBUG else 'INFO',
-            'propagate': False
-        }
+        'kombu.pidbox': {
+            'handlers': ['null'],
+            'propagate': False,
+        },
+        'celery.pool': {
+            'handlers': ['null'],
+            'propagate': False,
+        },
+        'celery.bootsteps': {
+            'handlers': ['null'],
+            'propagate': False,
+        },
+        'celery.utils.functional': {
+            'handlers': ['null'],
+            'propagate': False,
+        },
+        'django_celery_beat': {
+            'handlers': ['celery_beat', 'console'],
+            'level': 'DEBUG',
+            'propagate': True,
+        },
+        'migrations': {
+            'handlers': ['console', 'file'],
+            'level': 'DEBUG' if CELERY_DEBUG else 'INFO',
+            'formatter': 'migration',
+            'propagate': False,
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': 'DEBUG' if CELERY_DEBUG else 'INFO',
+    }
+}
+
+# debug
+def show_toolbar(request):
+    return bool(UI_DEBUG)
+
+if UI_DEBUG:
+    DEBUG_TOOLBAR_CONFIG = {
+        'SHOW_TOOLBAR_CALLBACK': 'reNgine.settings.show_toolbar',
+    }
+
+    INSTALLED_APPS.append('debug_toolbar')
+    MIDDLEWARE.append('debug_toolbar.middleware.DebugToolbarMiddleware')
+
+# Channels configuration
+ASGI_APPLICATION = 'reNgine.routing.application'
+
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            'hosts': [('redis', 6379)],
+        },
     },
 }
 
-'''
-File upload settings
-'''
-DATA_UPLOAD_MAX_NUMBER_FIELDS = None
-
-'''
-    Caching Settings
-'''
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'TIMEOUT': 60 * 30,  # 30 minutes caching will be used
-    }
-}
+# WebSocket settings
+WEBSOCKET_ACCEPT_ALL = True  # For development, change in production

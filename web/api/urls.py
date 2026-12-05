@@ -6,21 +6,19 @@ from .views import *
 
 app_name = 'api'
 router = routers.DefaultRouter()
-router.register(r'listDatatableSubdomain', SubdomainDatatableViewSet)
-router.register(r'listTargets', ListTargetsDatatableViewSet)
-router.register(r'listSubdomains', SubdomainsViewSet)
-router.register(r'listEndpoints', EndPointViewSet)
-router.register(r'listDirectories', DirectoryViewSet)
-router.register(r'listVulnerability', VulnerabilityViewSet)
-router.register(r'listInterestingSubdomains', InterestingSubdomainViewSet)
-router.register(r'listInterestingEndpoints', InterestingEndpointViewSet)
-router.register(r'listSubdomainChanges', SubdomainChangesViewSet)
-router.register(r'listEndPointChanges', EndPointChangesViewSet)
-router.register(r'listIps', IpAddressViewSet)
-router.register(r'listActivityLogs', ListActivityLogsViewSet)
-router.register(r'listScanLogs', ListScanLogsViewSet)
-router.register(r'notifications', InAppNotificationManagerViewSet, basename='notification')
-router.register(r'hackerone-programs', HackerOneProgramViewSet, basename='hackerone_program')
+router.register(r'listDatatableSubdomain', SubdomainDatatableViewSet, basename='subdomain-datatable')
+router.register(r'listTargets', ListTargetsDatatableViewSet, basename='targets')
+router.register(r'listSubdomains', SubdomainsViewSet, basename='subdomains')
+router.register(r'listEndpoints', EndPointViewSet, basename='endpoints')
+router.register(r'listDirectories', DirectoryViewSet, basename='directories')
+router.register(r'listVulnerability', VulnerabilityViewSet, basename='vulnerabilities')
+router.register(r'listInterestingSubdomains', InterestingSubdomainViewSet, basename='interesting-subdomains')
+router.register(r'listInterestingEndpoints', InterestingEndpointViewSet, basename='interesting-endpoints')
+router.register(r'listSubdomainChanges', SubdomainChangesViewSet, basename='subdomain-changes')
+router.register(r'listEndPointChanges', EndPointChangesViewSet, basename='endpoint-changes')
+router.register(r'listIps', IpAddressViewSet, basename='ip-addresses')
+router.register(r'listActivityLogs', ListActivityLogsViewSet, basename='activity-logs')
+router.register(r'listScanLogs', ListScanLogsViewSet, basename='scan-logs')
 
 urlpatterns = [
     url('^', include(router.urls)),
@@ -44,6 +42,10 @@ urlpatterns = [
         'queryIps/',
         ListIPs.as_view(),
         name='listIPs'),
+    path(
+        'queryIp/',
+        GetIpDetails.as_view(),
+        name='getIpDetails'),
     path(
         'queryInterestingSubdomains/',
         QueryInterestingSubdomains.as_view(),
@@ -88,6 +90,10 @@ urlpatterns = [
         'queryAllScanResultVisualise/',
         VisualiseData.as_view(),
         name='queryAllScanResultVisualise'),
+    path(
+        'fetchScreenshots/',
+        FetchScreenshots.as_view(),
+        name='fetchScreenshots'),
     path(
         'queryTargetsWithoutOrganization/',
         ListTargetsWithoutOrganization.as_view(),
@@ -157,13 +163,25 @@ urlpatterns = [
         WafDetector.as_view(),
         name='waf_detector'),
     path(
-        'tools/gpt_vulnerability_report/',
-        LLMVulnerabilityReportGenerator.as_view(),
-        name='gpt_vulnerability_report_generator'),
+        'tools/gf_list/',
+        GfList.as_view(),
+        name='gf_list'),
     path(
-        'tools/gpt_get_possible_attacks/',
-        GPTAttackSuggestion.as_view(),
-        name='gpt_get_possible_attacks'),
+        'tools/llm_vulnerability_report/',
+        LLMVulnerabilityReportGenerator.as_view(),
+        name='llm_vulnerability_report_generator'),
+    path(
+        'tools/llm_get_possible_attacks/',
+        LLMAttackSuggestion.as_view(),
+        name='llm_get_possible_attacks'),
+    path(
+        'tools/llm_models/',
+        LLMModelsManager.as_view(),
+        name='llm_models_manager'),
+    path(
+        'tools/available_ollama_models/',
+        AvailableOllamaModels.as_view(),
+        name='available_ollama_models'),
     path(
         'github/tool/get_latest_releases/',
         GithubToolCheckGetLatestRelease.as_view(),
@@ -184,6 +202,10 @@ urlpatterns = [
         'tool/ollama/',
         OllamaManager.as_view(),
         name='ollama_manager'),
+    path(
+        'tool/ollama/<path:model_name>/',
+        OllamaDetailManager.as_view(),
+        name='ollama_detail_manager'),        
     path(
         'rengine/update/',
         RengineUpdateCheck.as_view(),
@@ -242,10 +264,9 @@ urlpatterns = [
         CreateProjectApi.as_view(),
         name='create_project'),
     path(
-        'toggle-bug-bounty-mode/', 
-        ToggleBugBountyModeView.as_view(), 
-        name='toggle_bug_bounty_mode'
-    ),
+        'uncommon-web-ports/', 
+         UncommonWebPortsView.as_view(), 
+         name='uncommonWebPorts'),
 ]
 
 urlpatterns += router.urls

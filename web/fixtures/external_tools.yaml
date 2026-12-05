@@ -47,7 +47,7 @@
       with increased threads.
     github_url: https://github.com/projectdiscovery/httpx
     license_url: https://github.com/projectdiscovery/httpx/blob/master/LICENSE.md
-    version_lookup_command: /go/bin/httpx -version
+    version_lookup_command: httpx -version
     update_command: go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
     install_command: go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
     version_match_regex: v(\d+\.)?(\d+\.)?(\*|\d+)
@@ -142,14 +142,14 @@
       and ReverseDNS.
     github_url: https://github.com/aboul3la/Sublist3r
     license_url: https://github.com/aboul3la/Sublist3r/blob/master/LICENSE
-    version_lookup_command: null
+    version_lookup_command: echo 'v1.1'
     update_command: git pull
     install_command: git clone https://github.com/aboul3la/Sublist3r.git
     version_match_regex: '[vV]*(\d+\.)?(\d+\.)?(\*|\d+)'
     is_default: true
     is_subdomain_gathering: true
     is_github_cloned: true
-    github_clone_path: /usr/src/github/Sublist3r
+    github_clone_path: /home/rengine/tools/.github/Sublist3r
     subdomain_gathering_command: null
 - model: scanEngine.installedexternaltool
   pk: 9
@@ -160,7 +160,7 @@
       This is basically a simple implementation of the awesome Gocolly library.
     github_url: https://github.com/hakluke/hakrawler
     license_url: https://github.com/hakluke/hakrawler/blob/master/LICENSE
-    version_lookup_command: null
+    version_lookup_command: echo 'v2.1'
     update_command: go install -v github.com/hakluke/hakrawler@latest
     install_command: go install -v github.com/hakluke/hakrawler@latest
     version_match_regex: '[vV]*(\d+\.)?(\d+\.)?(\*|\d+)'
@@ -177,14 +177,14 @@
     description: A powerful subdomain integration tool.
     github_url: https://github.com/shmilylty/OneForAll
     license_url: https://github.com/shmilylty/OneForAll/blob/master/LICENSE
-    version_lookup_command: cat /usr/src/github/OneForAll/oneforall.py
+    version_lookup_command: cat /home/rengine/tools/.github/OneForAll/oneforall.py
     update_command: git pull
     install_command: git clone https://github.com/shmilylty/OneForAll
     version_match_regex: v\d+\.\d+\.\d+\b
     is_default: true
     is_subdomain_gathering: true
     is_github_cloned: true
-    github_clone_path: /usr/src/github/OneForAll
+    github_clone_path: /home/rengine/tools/.github/OneForAll
     subdomain_gathering_command: null
 - model: scanEngine.installedexternaltool
   pk: 11
@@ -198,14 +198,14 @@
       names, subdomains, IPs and URLs using multiple public data sources.
     github_url: https://github.com/laramies/theHarvester
     license_url: https://github.com/laramies/theHarvester/blob/master/README/LICENSES
-    version_lookup_command: cat /usr/src/github/theHarvester/theHarvester/lib/version.py
+    version_lookup_command: cat /home/rengine/.local/share/pipx/venvs/theharvester/lib/python3.10/site-packages/theHarvester/lib/version.py
     update_command: git pull
     install_command: git clone https://github.com/laramies/theHarvester
     version_match_regex: \b\d+\.\d+\.\d+\b
     is_default: true
     is_subdomain_gathering: false
     is_github_cloned: true
-    github_clone_path: /usr/src/github/theHarvester
+    github_clone_path: /home/rengine/tools/.github/theHarvester
     subdomain_gathering_command: null
 - model: scanEngine.installedexternaltool
   pk: 12
@@ -217,14 +217,14 @@
       it just abuses of Certificate Transparency logs.
     github_url: https://github.com/UnaPibaGeek/ctfr
     license_url: https://github.com/UnaPibaGeek/ctfr/blob/master/LICENSE
-    version_lookup_command: python3 /usr/src/github/ctfr/ctfr.py --help
+    version_lookup_command: python3 /home/rengine/tools/.github/ctfr/ctfr.py --help
     update_command: git pull
     install_command: git clone https://github.com/UnaPibaGeek/ctfr/
     version_match_regex: (\d+\.)?(\d+\.).
     is_default: true
     is_subdomain_gathering: true
     is_github_cloned: true
-    github_clone_path: /usr/src/github/ctfr
+    github_clone_path: /home/rengine/tools/.github/ctfr
     subdomain_gathering_command: null
 - model: scanEngine.installedexternaltool
   pk: 13
@@ -326,23 +326,6 @@
     version_match_regex: '[vV]*(\d+\.)?(\d+\.)?(\*|\d+)'
     is_default: true
     is_subdomain_gathering: false
-    is_github_cloned: false
-    github_clone_path: null
-    subdomain_gathering_command: null
-- model: scanEngine.installedexternaltool
-  pk: 19
-  fields:
-    logo_url: null
-    name: chaos
-    description: Go client to communicate with Project Discovery's Chaos dataset API.
-    github_url: https://github.com/projectdiscovery/chaos-client
-    license_url: https://github.com/projectdiscovery/chaos-client/blob/main/LICENSE.md
-    version_lookup_command: chaos -version
-    update_command: chaos -up
-    install_command: go install -v github.com/projectdiscovery/chaos-client/cmd/chaos@latest
-    version_match_regex: (?i:v)?(\d+(?:\.\d+){2,})
-    is_default: true
-    is_subdomain_gathering: true
     is_github_cloned: false
     github_clone_path: null
     subdomain_gathering_command: null

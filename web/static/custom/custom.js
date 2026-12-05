@@ -1,28 +1,19 @@
-function loadScript(src) {
-	// helper function to load a script asynchronously
-	return new Promise((resolve, reject) => {
-		const script = document.createElement('script');
-		script.src = src;
-		script.onload = resolve;
-		script.onerror = reject;
-		document.head.appendChild(script);
-	});
-}
-
-function loadCSS(href) {
-	// helper function to load a css asynchronously
-	return new Promise((resolve, reject) => {
-		const link = document.createElement('link');
-		link.rel = 'stylesheet';
-		link.href = href;
-		link.onload = resolve;
-		link.onerror = reject;
-		document.head.appendChild(link);
-	});
-}
-
-function getCurrentProjectSlug(){
-	return document.querySelector('input[name="current_project"]').value;
+/**
+ * Escapes HTML special characters to prevent XSS attacks
+ * @param {string} str - The string to escape
+ * @return {string} The escaped string
+ */
+function escapeHtml(str) {
+	if (str == null) {
+		return '';
+	}
+	return String(str)
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#x27;')
+		.replace(/\//g, '&#x2F;');
 }
 
 function checkall(clickchk, relChkbox) {
@@ -98,8 +89,7 @@ function jsEscape(str) {
 	});
 }
 
-function deleteScheduledScan(id) {
-	const delAPI = "/scan/delete/scheduled_task/" + id;
+function deleteScheduledScan(endpoint_url) {
 	swal.queue([{
 		title: 'Are you sure you want to delete this?',
 		text: "This action can not be undone.",
@@ -109,7 +99,7 @@ function deleteScheduledScan(id) {
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(delAPI, {
+			return fetch(endpoint_url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -130,7 +120,7 @@ function deleteScheduledScan(id) {
 	}])
 }
 
-function change_scheduled_task_status(id, checkbox) {
+function change_scheduled_task_status(endpoint_url, checkbox) {
 	if (checkbox.checked) {
 		text_msg = 'Schedule Scan Started';
 	} else {
@@ -141,8 +131,7 @@ function change_scheduled_task_status(id, checkbox) {
 		pos: 'top-right',
 		duration: 2500
 	});
-	const taskStatusApi = "/scan/toggle/scheduled_task/" + id;
-	return fetch(taskStatusApi, {
+	return fetch(endpoint_url, {
 		method: 'POST',
 		credentials: "same-origin",
 		headers: {
@@ -151,9 +140,8 @@ function change_scheduled_task_status(id, checkbox) {
 	})
 }
 
-function change_vuln_status(id) {
-	const vulnStatusApi = "/scan/toggle/vuln_status/" + id;
-	return fetch(vulnStatusApi, {
+function change_vuln_status(endpoint_url) {
+	return fetch(endpoint_url, {
 		method: 'POST',
 		credentials: "same-origin",
 		headers: {
@@ -275,8 +263,7 @@ function get_randid() {
 	return '_' + Math.random().toString(36).substr(2, 9);
 }
 
-function delete_all_scan_results() {
-	const delAPI = "/scan/delete/scan_results/";
+function delete_all_scan_results(endpoint_url) {
 	swal.queue([{
 		title: 'Are you sure you want to delete all scan results?',
 		text: "You won't be able to revert this!",
@@ -286,7 +273,7 @@ function delete_all_scan_results() {
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(delAPI, {
+			return fetch(endpoint_url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -307,8 +294,7 @@ function delete_all_scan_results() {
 	}])
 }
 
-function delete_all_screenshots() {
-	const delAPI = "/scan/delete/screenshots/";
+function delete_all_screenshots(endpoint_url) {
 	swal.queue([{
 		title: 'Are you sure you want to delete all Screenshots?',
 		text: "You won't be able to revert this!",
@@ -318,7 +304,7 @@ function delete_all_screenshots() {
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(delAPI, {
+			return fetch(endpoint_url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -373,15 +359,15 @@ function get_response_time_text(response_time) {
 	return '';
 }
 
-function parse_technology(data, color, scan_id = null, domain_id=null) {
+function parse_technology(endpoint_url, data, color, scan_id = null, domain_id=null, link=true) {
 	var badge = `<span data-toggle="tooltip" title="Technology" class='badge-link badge badge-soft-` + color + ` mt-1 me-1'`;
 	var data_with_span = "";
 	for (var key in data) {
-		if (scan_id) {
-			data_with_span += badge + ` onclick="get_tech_details('${data[key]['name']}', ${scan_id}, domain_id=null)">` + data[key]['name'] + "</span>";
-		} else if (domain_id) {
-			data_with_span += badge + ` onclick="get_tech_details('${data[key]['name']}', scan_id=null, domain_id=domain_id)">` + data[key]['name'] + "</span>";
+		let onclick = '';
+		if(link) {
+			onclick = ` onclick="get_tech_details('${endpoint_url}', '${data[key]['name']}', ${scan_id}, domain_id=null)"`
 		}
+		data_with_span += badge + onclick + `>` + data[key]['name'] + "</span>";
 	}
 	return data_with_span;
 }
@@ -413,19 +399,63 @@ function download(filename, text) {
 	document.body.removeChild(element);
 }
 
-function vuln_status_change(checkbox, id) {
-	if (checkbox.checked) {
-		checkbox.parentNode.parentNode.parentNode.className = "table-success text-strike";
-	} else {
-		checkbox.parentNode.parentNode.parentNode.classList.remove("table-success");
-		checkbox.parentNode.parentNode.parentNode.classList.remove("text-strike");
-	}
-	change_vuln_status(id);
+function updateVulnStatus(endpoint_url, element, id, status) {
+    const $element = $(element);
+    const $row = $element.closest("tr");
+
+    $row.toggleClass("table-success text-strike", status);
+    $element.text(status ? 'RESOLVED' : 'OPEN')
+        .toggleClass('badge-soft-primary', !status)
+        .toggleClass('badge-soft-success', status)
+        .attr('onclick', `vuln_status_change('${endpoint_url}', this, ${id}, ${!status})`);
 }
+
+function vuln_status_change(endpoint_url, element, id, status) {
+	const updatedEndpointUrl = endpoint_url.replace(/\/0$/, `/${id}`);
+    updateVulnStatus(updatedEndpointUrl, element, id, status);
+    change_vuln_status(updatedEndpointUrl);
+}
+
+function bulk_vuln_status_change(status) {
+    $('.vulnerability_checkbox:checked')
+        .parents("tr")
+        .find('.vuln-status')
+        .filter((_, el) => (status && $(el).text() === "OPEN") || (!status && $(el).text() === "RESOLVED"))
+        .trigger('click');
+}
+
+function toggleMultipleVulnerabilitiesButton(){
+	if($('.vulnerability_checkbox:checked').length >= 1){
+		if($('.vulnerability_checkbox:checked').length >= 2){
+			$('#select_all_checkbox').prop('checked','checked')
+		}
+		$(".vulnerability_btns").removeClass("disabled")
+		$('#vulnaribilities_selected_count').show().text($('.vulnerability_checkbox:checked').length + ' Vulnerabilities Selected x');
+	}else{
+		$('#select_all_checkbox').prop('checked','')
+		$(".vulnerability_btns").addClass("disabled")
+		$('#vulnaribilities_selected_count').hide()
+
+	} 
+}
+
+function uncheckVulnerabilities(){
+	$('.vulnerability_checkbox:checked').trigger('click')
+}
+
+function countVulnerabilities (){
+
+}
+
+$('#select_all_checkbox').on('click', function() {
+    $("tr").find("[type=checkbox]").prop('checked', $(this).is(':checked'));
+	toggleMultipleVulnerabilitiesButton();
+});
 
 $("#vulnerability_results").on('click', '.btn-delete-vulnerability', function () {
 	var vulnerability_id = $(this).attr('id');
 	var data = {'vulnerability_ids': [vulnerability_id]};
+	var endpoint_url = $(this).attr('data-url');
 	var row = this;
 	Swal.fire({
 		showCancelButton: true,
@@ -440,7 +470,7 @@ $("#vulnerability_results").on('click', '.btn-delete-vulnerability', function ()
 				allowOutsideClick: false
 			});
 			swal.showLoading();
-			fetch('/api/action/vulnerability/delete/', {
+			fetch(endpoint_url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -473,14 +503,70 @@ $("#vulnerability_results").on('click', '.btn-delete-vulnerability', function ()
 });
 
 
-function report_hackerone(vulnerability_id, severity) {
+$("#bulk_delete_vulnerabilities").on('click', function () {
+	//btn-delete-vulnerability contains vuln id to delete
+	var vulnerabilities = $('.vulnerability_checkbox:checked').parents("tr").find('.btn-delete-vulnerability')
+	var vulnerabilities_ids = Array();
+	var endpoint_url = $(this).attr('data-url');
+	Array.from(vulnerabilities).forEach(vuln => {
+		vulnerabilities_ids.push($(vuln).attr('id'));
+	});		
+	var data = {'vulnerability_ids': vulnerabilities_ids};
+	Swal.fire({
+		showCancelButton: true,
+		title: 'Bulk Delete Vulnerabilities!',
+		text: 'Do you really want to delete all those Vulnerabilities? This action cannot be undone.',
+		icon: 'error',
+		confirmButtonText: 'Delete',
+	}).then((result) => {
+		if (result.isConfirmed) {
+			Swal.fire({
+				title: 'Deleting Vulnerabilities...',
+				allowOutsideClick: false
+			});
+			swal.showLoading();
+			fetch(endpoint_url, {
+				method: 'POST',
+				credentials: "same-origin",
+				headers: {
+					"X-CSRFToken": getCookie("csrftoken"),
+					'Content-Type': 'application/json'
+				},
+				body: JSON.stringify(data)
+			})
+			.then(response => response.json())
+			.then(function (response) {
+				swal.close();
+				if (response['status']) {
+					Array.from(vulnerabilities).forEach(vuln => {
+						$(vuln).parents('tr').remove();
+					});		
+					Snackbar.show({
+						text: 'Vulnerabilities successfully deleted!',
+						pos: 'top-right',
+						duration: 2500
+					});
+				}
+				else{
+					Swal.fire({
+						title:  'Could not delete Vulnerabilities!',
+						icon: 'fail',
+					});
+				}
+			});
+		}
+	});;
+	$('a[data-toggle="tooltip').tooltip("hide")
+});
+
+function report_hackerone(endpoint_url, vulnerability_id, severity) {
 	message = ""
 	if (severity == 'Info' || severity == 'Low' || severity == 'Medium') {
 		message = "We do not recommended sending this vulnerability report to hackerone due to the severity, do you still want to report this?"
 	} else {
 		message = "This vulnerability report will be sent to Hackerone.";
 	}
-	const vulnerability_report_api = "/api/vulnerability/report/?vulnerability_id=" + vulnerability_id;
+	const vulnerability_report_api = endpoint_url+ '?vulnerability_id=' + vulnerability_id;
 	swal.queue([{
 		title: 'Reporting vulnerability to hackerone',
 		text: message,
@@ -499,7 +585,6 @@ function report_hackerone(vulnerability_id, severity) {
 			}).then(function(response) {
 				return response.json();
 			}).then(function(data) {
-				console.log(data.status)
 				if (data.status == 111) {
 					swal.insertQueueStep({
 						icon: 'error',
@@ -541,12 +626,12 @@ function report_hackerone(vulnerability_id, severity) {
 	}])
 }
 
-function get_interesting_subdomains(project, target_id, scan_history_id) {
+function get_interesting_subdomains(endpoint_url, project, target_id, scan_history_id) {
 	if (target_id) {
-		url = `/api/listInterestingEndpoints/?project=${project}&target_id=${target_id}&format=datatables`;
+		url = `${endpoint_url}?project=${project}&target_id=${target_id}&format=datatables`;
 		non_orderable_targets = [0, 1, 2, 3];
 	} else if (scan_history_id) {
-		url = `/api/listInterestingSubdomains/?project=${project}&scan_id=${scan_history_id}&format=datatables`;
+		url = `${endpoint_url}?project=${project}&scan_id=${scan_history_id}&format=datatables`;
 		non_orderable_targets = [];
 	}
 	var interesting_subdomain_table = $('#interesting_subdomains').DataTable({
@@ -626,7 +711,7 @@ function get_interesting_subdomains(project, target_id, scan_history_id) {
 			"render": function(data, type, row) {
 				tech_badge = '';
 				if (row['technologies']) {
-					// tech_badge = `</br>` + parse_technology(row['technologies'], "primary", outline=true, scan_id=null);
+					// tech_badge = `</br>` + parse_technology( endpoint_url, row['technologies'], "primary", outline=true, scan_id=null);
 				}
 				if (row['http_url']) {
 					return `<a href="` + row['http_url'] + `" class="text-primary" target="_blank">` + data + `</a>` + tech_badge;
@@ -634,14 +719,7 @@ function get_interesting_subdomains(project, target_id, scan_history_id) {
 				return `<a href="https://` + data + `" class="text-primary" target="_blank">` + data + `</a>` + tech_badge;
 			},
 			"targets": 0
-		}, 
-		{
-			"render": function(data, type, row) {
-				return htmlEncode(data);
-			},
-			"targets": 1
-		},
-		{
+		}, {
 			"render": function(data, type, row) {
 				// display badge based on http status
 				// green for http status 2XX, orange for 3XX and warning for everything else
@@ -660,13 +738,13 @@ function get_interesting_subdomains(project, target_id, scan_history_id) {
 	});
 }
 
-function get_interesting_endpoints(project, target_id, scan_history_id) {
+function get_interesting_endpoints(endpoint_url, project, target_id, scan_history_id) {
 	var non_orderable_targets = [];
 	if (target_id) {
-		url = `/api/listInterestingEndpoints/?project=${project}&target_id=${target_id}&format=datatables`;
+		url = `${endpoint_url}/?project=${project}&target_id=${target_id}&format=datatables`;
 		// non_orderable_targets = [0, 1, 2, 3];
 	} else if (scan_history_id) {
-		url = `/api/listInterestingEndpoints/?project=${project}&scan_id=${scan_history_id}&format=datatables`;
+		url = `${endpoint_url}/?project=${project}&scan_id=${scan_history_id}&format=datatables`;
 		// non_orderable_targets = [0, 1, 2, 3];
 	}
 	$('#interesting_endpoints').DataTable({
@@ -748,8 +826,8 @@ function get_interesting_endpoints(project, target_id, scan_history_id) {
 	});
 }
 
-function get_important_subdomains(target_id, scan_history_id) {
-	var url = `/api/querySubdomains/?only_important&no_lookup_interesting&format=json`;
+function get_important_subdomains(endpoint_url, target_id, scan_history_id) {
+	var url = `${endpoint_url}?only_important&no_lookup_interesting&format=json`;
 	if (target_id) {
 		url += `&target_id=${target_id}`;
 	} else if (scan_history_id) {
@@ -785,7 +863,7 @@ function get_important_subdomains(target_id, scan_history_id) {
 	});
 }
 
-function mark_important_subdomain(row, subdomain_id) {
+function mark_important_subdomain(url, row, subdomain_id) {
 	if (row) {
 		parentNode = row.parentNode.parentNode.parentNode.parentNode;
 		if (parentNode.classList.contains('table-danger')) {
@@ -797,8 +875,6 @@ function mark_important_subdomain(row, subdomain_id) {
 
 	var data = {'subdomain_id': subdomain_id}
 
-	const subdomainImpApi = "/api/toggle/subdomain/important/";
-
 	if ($("#important_subdomain_" + subdomain_id).length == 0) {
 		$("#subdomain-" + subdomain_id).prepend(`<span id="important_subdomain_${subdomain_id}"></span>`);
 		setTooltip("#subdomain-" + subdomain_id, 'Marked Important!');
@@ -806,7 +882,7 @@ function mark_important_subdomain(row, subdomain_id) {
 		$("#important_subdomain_" + subdomain_id).remove();
 		setTooltip("#subdomain-" + subdomain_id, 'Marked Un-Important!');
 	}
-	return fetch(subdomainImpApi, {
+	return fetch(url, {
 		method: 'POST',
 		credentials: "same-origin",
 		headers: {
@@ -817,8 +893,8 @@ function mark_important_subdomain(row, subdomain_id) {
 	});
 }
 
-function delete_scan(id) {
-	const delAPI = "/scan/delete/scan/" + id;
+function delete_scan(url) {
+
 	swal.queue([{
 		title: 'Are you sure you want to delete this scan history?',
 		text: "You won't be able to revert this!",
@@ -828,7 +904,7 @@ function delete_scan(id) {
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(delAPI, {
+			return fetch(url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -849,14 +925,13 @@ function delete_scan(id) {
 	}]);
 }
 
-function stop_scan(scan_id=null, subscan_id=null, reload_scan_bar=true, reload_location=false) {
-	const stopAPI = "/api/action/stop/scan/";
+function stop_scan(url, scan_id=null, subscan_id=null, reload_scan_bar=true, reload_location=false) {
 
 	if (scan_id) {
-		var data = {'scan_ids': [scan_id]}
+		var data = {'scan_id': scan_id}
 	}
 	else if (subscan_id) {
-		var data = {'subscan_ids': [subscan_id]}
+		var data = {'subscan_id': subscan_id}
 	}
 	swal.queue([{
 		title: 'Are you sure you want to stop this scan?',
@@ -867,7 +942,7 @@ function stop_scan(scan_id=null, subscan_id=null, reload_scan_bar=true, reload_l
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(stopAPI, {
+			return fetch(url, {
 				method: 'POST',
 				credentials: "same-origin",
 				body: JSON.stringify(data),
@@ -880,21 +955,17 @@ function stop_scan(scan_id=null, subscan_id=null, reload_scan_bar=true, reload_l
 			}).then(function(data) {
 				// TODO Look for better way
 				if (data.status) {
-					Swal.fire({
-						title: 'Success',
-						text: data['message'],
-						icon: 'success',
-						showConfirmButton: false,
-						timer: 1500
+					Snackbar.show({
+						text: 'Scan Successfully Aborted.',
+						pos: 'top-right',
+						duration: 1500
 					});
-					setTimeout(function() {
-						if (reload_scan_bar) {
-							getScanStatusSidebar();
-						}
-						if (reload_location) {
-							window.location.reload();
-						}
-					}, 1500);
+					if (reload_scan_bar) {
+						getScanStatusSidebar();
+					}
+					if (reload_location) {
+						window.location.reload();
+					}
 				} else {
 					Snackbar.show({
 						text: 'Oops! Could not abort the scan. ' + data.message,
@@ -938,10 +1009,9 @@ function delete_datatable_rows(table_id, rows_id, show_snackbar = true, snackbar
 	});
 }
 
-function delete_subscan(subscan_id) {
+function delete_subscan(endpoint_url,subscan_id) {
 	// This function will delete the sunscans using rest api
 	// Supported method: POST
-	const delAPI = "/api/action/rows/delete/";
 	var data = {
 		'type': 'subscan',
 		'rows': [subscan_id]
@@ -955,7 +1025,7 @@ function delete_subscan(subscan_id) {
 		padding: '2em',
 		showLoaderOnConfirm: true,
 		preConfirm: function() {
-			return fetch(delAPI, {
+			return fetch(endpoint_url, {
 				method: 'POST',
 				credentials: "same-origin",
 				headers: {
@@ -979,10 +1049,10 @@ function delete_subscan(subscan_id) {
 	}])
 }
 
-function show_subscan_results(subscan_id) {
+function show_subscan_results(endpoint_url, subscan_id) {
 	// This function will popup a modal and show the subscan results
 	// modal being used is from base
-	var api_url = '/api/fetch/results/subscan/?format=json&subscan_id=' + subscan_id;
+	var api_url = endpoint_url + '?format=json&subscan_id=' + subscan_id;
 	Swal.fire({
 		title: 'Fetching Results...'
 	});
@@ -1015,7 +1085,7 @@ function show_subscan_results(subscan_id) {
 		} else if (response['subscan']['task'] == 'dir_file_fuzz') {
 			task_name = 'Directory and Files Fuzzing';
 		}
-		$('#xl-modal_title').html(`${task_name} Results on ${response['subscan']['subdomain_name']}`);
+		$('#xl-modal-title').html(`${task_name} Results on ${response['subscan']['subdomain_name']}`);
 		var scan_status = '';
 		var badge_color = 'danger';
 		if (response['subscan']['status'] == 1) {
@@ -1029,6 +1099,9 @@ function show_subscan_results(subscan_id) {
 			badge_color = 'success';
 		} else if (response['subscan']['status'] == 3) {
 			scan_status = 'Aborted';
+		} else if (response['subscan']['status'] == 4) {
+			badge_color = 'info';
+			scan_status = 'Finalizing';
 		} else {
 			scan_status = 'Unknown';
 		}
@@ -1044,7 +1117,6 @@ function show_subscan_results(subscan_id) {
 					$('#port_results_li').append(`<h5>IP Address: ${ip_addr}</br></br>${response['result'][ip]['ports'].length} Ports Open</h5>`);
 					$('#port_results_li').append(`<ul id="${id_name}"></ul>`);
 					for (var port_obj in response['result'][ip]['ports']) {
-						console.log(port_obj);
 						var port = response['result'][ip]['ports'][port_obj];
 						var port_color = 'primary';
 						if (port["is_uncommon"]) {
@@ -1057,7 +1129,7 @@ function show_subscan_results(subscan_id) {
 			} else if (response['subscan']['task'] == 'vulnerability_scan') {
 				render_vulnerability_in_xl_modal(vuln_count = response['result'].length, subdomain_name = response['subscan']['subdomain_name'], result = response['result']);
 			} else if (response['subscan']['task'] == 'fetch_url') {
-				render_endpoint_in_xlmodal(endpoint_count = response['result'].length, subdomain_name = response['subscan']['subdomain_name'], result = response['result']);
+				render_endpoint_in_xl_modal(endpoint_count = response['result'].length, subdomain_name = response['subscan']['subdomain_name'], result = response['result']);
 			} else if (response['subscan']['task'] == 'dir_file_fuzz') {
 				if (response['result'][0]['directory_files'].length == 0) {
 					$('#xl-modal-content').append(`
@@ -1095,7 +1167,7 @@ function get_http_status_badge(data) {
 	return "<span class='badge  badge-soft-danger'>" + data + "</span>";
 }
 
-function render_endpoint_in_xlmodal(endpoint_count, subdomain_name, result) {
+function render_endpoint_in_xl_modal(endpoint_count, subdomain_name, result) {
 	// This function renders endpoints datatable in xl modal
 	// Used in Subscan results and subdomain to endpoints modal
 	$('#xl-modal-content').append(`<h5> ${endpoint_count} Endpoints Discovered on subdomain ${subdomain_name}</h5>`);
@@ -1123,8 +1195,8 @@ function render_endpoint_in_xlmodal(endpoint_count, subdomain_name, result) {
 		var endpoint = result[endpoint_obj];
 		var tech_badge = '';
 		var web_server = '';
-		if (endpoint['technologies']) {
-			tech_badge = '<div>' + parse_technology(endpoint['technologies'], "primary", outline = true);
+		if (endpoint['techs']) {
+			tech_badge = '<div>' + parse_technology('', endpoint['techs'], "primary", true, false, false);
 		}
 		if (endpoint['webserver']) {
 			web_server = `<span class='m-1 badge badge-soft-info' data-toggle="tooltip" data-placement="top" title="Web Server">${endpoint['webserver']}</span>`;
@@ -1166,7 +1238,7 @@ function render_endpoint_in_xlmodal(endpoint_count, subdomain_name, result) {
 	});
 }
 
-function render_vulnerability_in_xl_modal(vuln_count, subdomain_name, result) {
+function render_vulnerability_in_xl_modal(endpoint_url, vuln_count, subdomain_name, result) {
 	// This function will render the vulnerability datatable in xl modal
 	$('#xl-modal-content').append(`<h5> ${vuln_count} Vulnerabilities Discovered on subdomain ${subdomain_name}</h5>`);
 	$('#xl-modal-content').append(`<ol id="vuln_results_ol" class="list-group list-group-numbered"></ol>`);
@@ -1260,7 +1332,7 @@ function render_vulnerability_in_xl_modal(vuln_count, subdomain_name, result) {
 		<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-more-horizontal"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></svg>
 		</a>
 		<div class="dropdown-menu" style="">
-		<a class="dropdown-item" href="javascript:report_hackerone(${vuln_obj['id']}, '${vuln_obj['severity']}');">Report to Hackerone</a>
+		<a class="dropdown-item" href="javascript:report_hackerone('{% url 'api:vulnerability_report' %}', ${vuln_obj['id']}, '${vuln_obj['severity']}');">Report to Hackerone</a>
 		</div>
 		</div>`;
 		$('#vuln_tbody').append(`
@@ -1303,6 +1375,7 @@ function render_directories_in_xl_modal(directory_count, subdomain_name, result)
 		<table id="directory-modal-datatable" class="table dt-responsive w-100">
 		<thead>
 		<tr>
+		<th>Base URL</th>
 		<th>Directory</th>
 		<th class="text-center">HTTP Status</th>
 		<th>Content Length</th>
@@ -1318,8 +1391,10 @@ function render_directories_in_xl_modal(directory_count, subdomain_name, result)
 	$('#directory_tbody').empty();
 	for (var dir_obj in result) {
 		var dir = result[dir_obj];
+		var base_url = new URL(dir.url).origin;
 		$('#directory_tbody').append(`
 			<tr>
+			<td><a href="${base_url}" target="_blank">${base_url}</a></td>
 			<td><a href="${dir.url}" target="_blank">${atob(dir.name)}</a></td>
 			<td class="text-center">${get_http_status_badge(dir.http_status)}</td>
 			<td>${dir.length}</td>
@@ -1341,14 +1416,14 @@ function render_directories_in_xl_modal(directory_count, subdomain_name, result)
 			"sLengthMenu": "Results :  _MENU_",
 		},
 		"dom": "<'dt--top-section'<'row'<'col-12 col-sm-6 d-flex justify-content-sm-start justify-content-center'f><'col-12 col-sm-6 d-flex justify-content-sm-end justify-content-center'l>>>" + "<'table-responsive'tr>" + "<'dt--bottom-section d-sm-flex justify-content-sm-between text-center'<'dt--pages-count  mb-sm-0 mb-3'i><'dt--pagination'p>>",
-		"order": [
-			[2, "desc"]
-		],
+			"order": [
+		[1, "asc"]
+	],
 		drawCallback: function() {
 			$(".dataTables_paginate > .pagination").addClass("pagination-rounded");
 		}
 	});
-	// TODO: Find interetsing dirs
+	// TODO: Find interesting dirs
 	// fetch("/api/listInterestingKeywords")
 	// .then(response => {
 	// 	return response.json();
@@ -1362,13 +1437,13 @@ function render_directories_in_xl_modal(directory_count, subdomain_name, result)
 }
 
 
-function get_and_render_subscan_history(subdomain_id, subdomain_name) {
+function get_and_render_subscan_history(endpoint, subdomain_id, subdomain_name) {
 	// This function displays the subscan history in a modal for any particular subdomain
 	var data = {
 		'subdomain_id': subdomain_id
 	};
 
-	fetch('/api/listSubScans/?format=json', {
+	fetch(endpoint + '?format=json', {
 		method: 'POST',
 		credentials: "same-origin",
 		body: JSON.stringify(data),
@@ -1379,18 +1454,16 @@ function get_and_render_subscan_history(subdomain_id, subdomain_name) {
 	}).then(function(response) {
 		return response.json();
 	}).then(function(data) {
-		console.log(data);
 		if (data['status']) {
-			$('#modal_title').html('Subscan History for subdomain ' + subdomain_name);
-			$('#modal-content').empty();
-			$('#modal-content').append(`<div id="subscan_history_table"></div>`);
+			$('#modal_dialog .modal-title').html('Subscan History for subdomain ' + subdomain_name);
+			$('#modal_dialog .modal-text').empty();
+			$('#modal_dialog .modal-text').append(`<div id="subscan_history_table"></div>`);
 
 			$('#subscan_history_table').empty();
 
 			for (var result in data['results']) {
 
 				var result_obj = data['results'][result];
-				console.log(result_obj)
 				var error_message = '';
 				var task_name = result_obj.type;
 
@@ -1407,11 +1480,19 @@ function get_and_render_subscan_history(subdomain_id, subdomain_name) {
 					color = 'success';
 					bg_color = 'bg-soft-success';
 					status_badge = '<span class="float-end badge bg-success">Task Completed</span>';
+				} else if (result_obj.status == 1) {
+					color = 'primary';
+					bg_color = 'bg-soft-primary';
+					status_badge = '<span class="float-end badge bg-primary">Running</span>';
+				} else if (result_obj.status == 4) {
+					color = 'info';
+					bg_color = 'bg-soft-info';
+					status_badge = '<span class="float-end badge bg-info">Finalizing</span>';
 				}
 
 				$('#subscan_history_table').append(`
 					<div class="card border-${color} border mini-card">
-					<a href="#" class="text-reset item-hovered" onclick="show_subscan_results(${result_obj['id']})">
+					<a href="#" class="text-reset item-hovered" onclick="show_subscan_results(${data['endpoint']}, ${result_obj['id']})">
 					<div class="card-header ${bg_color} text-${color} mini-card-header">
 					${task_name} on <b>${result_obj.subdomain_name}</b> using engine <b>${htmlEncode(result_obj.engine)}</b>
 					</div>
@@ -1436,10 +1517,10 @@ function get_and_render_subscan_history(subdomain_id, subdomain_name) {
 	});
 }
 
-function fetch_whois(domain_name, force_reload_whois=false) {
+function fetch_whois(endpoint_url, domain_name, force_reload_whois=false) {
 	// this function will fetch WHOIS record for any subdomain and also display
 	// snackbar once whois is fetched
-	var url = `/api/tools/whois/?format=json&target=${domain_name}`;
+	var url = `${endpoint_url}?format=json&ip_domain=${domain_name}`;
 	if (force_reload_whois) {
 		url+='&is_reload=true'
 	}
@@ -1459,7 +1540,6 @@ function fetch_whois(domain_name, force_reload_whois=false) {
 			document.getElementById('ip_geolocation').innerHTML = response['domain']['geolocation'];
 
 			document.getElementById('registrant_name').innerHTML = response['registrant']['name'];
-			console.log(response['registrant']['organization'])
 			document.getElementById('registrant_organization').innerHTML = response['registrant']['organization'] ? response['registrant']['organization'] : ' ';
 			document.getElementById('registrant_address').innerHTML = response['registrant']['address'] + ' ' + response['registrant']['city'] + ' ' + response['registrant']['state'] + ' ' + response['registrant']['country'];
 			document.getElementById('registrant_phone_numbers').innerHTML = response['registrant']['tel'];
@@ -1482,18 +1562,12 @@ function fetch_whois(domain_name, force_reload_whois=false) {
 		});
 }
 
-function get_target_whois(domain_name) {
-	const url = `/api/tools/whois/?format=json&target=${domain_name}`;
-	
+function get_target_whois(endpoint_url, domain_name) {
+	var url = `${endpoint_url}?format=json&ip_domain=${domain_name}`
 	Swal.fire({
-		title: `Fetching WHOIS details for ${domain_name}...`,
-		allowOutsideClick: false,
-		showConfirmButton: false,
-		willOpen: () => {
-			Swal.showLoading();
-		}
+		title: `Fetching WHOIS details for ${domain_name}...`
 	});
-
+	swal.showLoading();
 	fetch(url, {
 		method: 'GET',
 		credentials: "same-origin",
@@ -1501,52 +1575,43 @@ function get_target_whois(domain_name) {
 			"X-CSRFToken": getCookie("csrftoken"),
 			'Content-Type': 'application/json'
 		},
-	})
-	.then(response => {
-		if (!response.ok) {
-			throw new Error(`HTTP error! status: ${response.status}`);
-		}
-		return response.json();
-	})
-	.then(data => {
-		console.log(data);
-		if (data.status) {
-			Swal.close();
-			display_whois_on_modal(data);
+	}).then(response => response.json()).then(function(response) {
+		if (response.status) {
+			swal.close();
+			display_whois_on_modal(response);
 		} else {
-			throw new Error(data.result || 'Failed to fetch WHOIS data');
+			fetch(`${endpoint_url}?format=json&ip_domain=${domain_name}`, {
+				method: 'GET',
+				credentials: "same-origin",
+				headers: {
+					"X-CSRFToken": getCookie("csrftoken"),
+					'Content-Type': 'application/json'
+				},
+			}).then(response => response.json()).then(function(response) {
+				if (response.status) {
+					swal.close();
+					display_whois_on_modal(response);
+				} else {
+					Swal.fire({
+						title: 'Oops!',
+						text: `reNgine could not fetch WHOIS records for ${domain_name}!`,
+						icon: 'error'
+					});
+				}
+			});
 		}
-	})
-	.catch(error => {
-		console.error('Error:', error);
-		let errorMessage = error.message;
-		if (errorMessage.includes('Netlas limit exceeded')) {
-			errorMessage = 'Rate limit exceeded. Please try again later.';
-		} else if (errorMessage.includes('Invalid domain')) {
-			errorMessage = 'Invalid domain or no WHOIS data available.';
-		}
-		Swal.fire({
-			title: 'Error!',
-			text: `Failed to fetch WHOIS records for ${domain_name}: ${errorMessage}`,
-			icon: 'error'
-		});
 	});
 }
 
-function get_domain_whois(domain_name, show_add_target_btn = false) {
-	const url = `/api/tools/whois/?format=json&target=${domain_name}`;
-	
+function get_domain_whois(whoisLookupUrl, domain_name, addTargetUrl, project_slug, show_add_target_btn=false) {
+	// this function will get whois for domains that are not targets, this will
+	// not store whois into db nor create target
+	var url = `${whoisLookupUrl}?format=json&ip_domain=${domain_name}`
 	Swal.fire({
-		title: `Fetching WHOIS details for ${domain_name}...`,
-		allowOutsideClick: false,
-		showConfirmButton: false,
-		willOpen: () => {
-			Swal.showLoading();
-		}
+		title: `Fetching WHOIS details for ${domain_name}...`
 	});
-
 	$('.modal').modal('hide');
-
+	swal.showLoading();
 	fetch(url, {
 		method: 'GET',
 		credentials: "same-origin",
@@ -1554,46 +1619,25 @@ function get_domain_whois(domain_name, show_add_target_btn = false) {
 			"X-CSRFToken": getCookie("csrftoken"),
 			'Content-Type': 'application/json'
 		},
-	})
-	.then(response => {
-		if (!response.ok) {
-			throw new Error(`HTTP error! status: ${response.status}`);
-		}
-		return response.json();
-	})
-	.then(data => {
-		console.log(data);
-		Swal.close();
-		if (data.status) {
-			display_whois_on_modal(data, show_add_target_btn);
+	}).then(response => response.json()).then(function(response) {
+		swal.close();
+		if (response.status) {
+			display_whois_on_modal(response, addTargetUrl, project_slug, show_add_target_btn=show_add_target_btn);
 		} else {
-			throw new Error(data.result || 'Failed to fetch WHOIS data');
+			Swal.fire({
+				title: 'Oops!',
+				text: `reNgine could not fetch WHOIS records for ${domain_name}! ${response['message']}`,
+				icon: 'error'
+			});
 		}
-	})
-	.catch(error => {
-		console.error('Error:', error);
-		let errorMessage = error.message;
-		if (errorMessage.includes('Netlas limit exceeded')) {
-			errorMessage = 'Rate limit exceeded. Please try again later.';
-		} else if (errorMessage.includes('Invalid domain')) {
-			errorMessage = 'Invalid domain or no WHOIS data available.';
-		}
-		Swal.fire({
-			title: 'Error!',
-			text: `Failed to fetch WHOIS records for ${domain_name}: ${errorMessage}`,
-			icon: 'error'
-		});
 	});
 }
 
-
-
-function display_whois_on_modal(response, show_add_target_btn=false) {
-	console.log(response);
+function display_whois_on_modal(response, addTargetUrl, project_slug, show_add_target_btn=false) {
 	// this function will display whois data on modal, should be followed after get_domain_whois()
-	$('#modal_dialog').modal('show');
-	$('#modal-content').empty();
-	$("#modal-footer").empty();
+	$('#whoisLookupResultModal').modal('show');
+	$('#whoisLookupResultModal .modal-body').empty();
+	$("#whoisLookupResultModal .modal-footer").empty();
 
 	content = `
 	<div class="row mt-3">
@@ -1610,11 +1654,11 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 		</div>
 		<div class="col-sm-9">
 			<div class="tab-content pt-0">
-			<div class="tab-pane fade active show" id="v-pills-domain" role="tabpanel" aria-labelledby="v-pills-domain-tab" data-simplebar style="min-height: 300px;">
+			<div class="tab-pane fade active show tab-pane-300" id="v-pills-domain" role="tabpanel" aria-labelledby="v-pills-domain-tab" data-simplebar>
 				<div class="row">
 					<div class="col-4">
 						<small class="sub-header">Domain</small>
-						<h5>${response.target}</h5>
+						<h5>${response.ip_domain}</h5>
 					</div>
 					<div class="col-4">
 						<small class="sub-header">Dnssec</small>
@@ -1815,7 +1859,7 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 				</div>`;
 
 				content += `
-				<div class="tab-pane fade" id="v-pills-dns" role="tabpanel" aria-labelledby="v-pills-dns-tab" data-simplebar style="min-height: 300px;">
+				<div class="tab-pane fade tab-pane-300" id="v-pills-dns" role="tabpanel" aria-labelledby="v-pills-dns-tab" data-simplebar>
 					<h4>A Records</h4>`;
 					for (var a in response.dns.a) {
 						var a_object = response.dns.a[a];
@@ -1834,7 +1878,7 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 					}
 					content += `</div>`;
 
-					content += `<div class="tab-pane fade" id="v-pills-history" role="tabpanel" aria-labelledby="v-pills-history-tab" data-simplebar style="max-height: 300px; min-height: 300px;">
+					content += `<div class="tab-pane fade tab-pane-300-scroll" id="v-pills-history" role="tabpanel" aria-labelledby="v-pills-history-tab" data-simplebar>
 						<div class="alert alert-success">${response.historical_ips.length} Historical Ips</div>
 						<table id="basic-datatable" class="table dt-responsive w-100">
 							<thead>
@@ -1862,21 +1906,37 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 						</table>
 					</div>`;
 
-					content += `<div class="tab-pane fade" id="v-pills-nameserver" role="tabpanel" aria-labelledby="v-pills-nameserver-tab" data-simplebar style="max-height: 300px; min-height: 300px;">`;
+					content += `<div class="tab-pane fade tab-pane-300-scroll" id="v-pills-nameserver" role="tabpanel" aria-labelledby="v-pills-nameserver-tab" data-simplebar>`;
 
-					content += `<div class="alert alert-success">${response.nameservers.length} NameServers identified</div>`;
-
-					for (var ns in response.nameservers) {
-						var ns_object = response.nameservers[ns];
-						content += `<span class="badge badge-soft-primary me-1 mt-1">${ns_object}</span>`;
+					if (response.nameservers && response.nameservers.length > 0) {
+						content += `<div class="alert alert-success">${response.nameservers.length} NameServers identified</div>`;
+					
+						for (var ns in response.nameservers) {
+							var ns_object = response.nameservers[ns];
+							content += `<span class="badge badge-soft-primary me-1 mt-1">${ns_object}</span>`;
+						}
+					} else {
+						content += `<div class="alert alert-info">No NameServer identified</div>`;
 					}
-
-					content += `</div><div class="tab-pane fade" id="v-pills-similar" role="tabpanel" aria-labelledby="v-pills-similar-tab" data-simplebar style="max-height: 300px; min-height: 300px;">`;
+					
+					content += `</div><div class="tab-pane fade tab-pane-300-scroll" id="v-pills-similar" role="tabpanel" aria-labelledby="v-pills-similar-tab" data-simplebar>`;
 
 					if (response.related_tlds.length > 0) {
 						for (var domain in response.related_tlds) {
 							var dom_object = response.related_tlds[domain];
-							content += `<span class="badge badge-soft-primary badge-link waves-effect waves-light me-1" data-toggle="tooltip" title="Add ${dom_object} as target." onclick="add_target('${dom_object}')">${dom_object}</span>`;
+							// Generate unique ID for secure event handling
+							var badgeId = `tld-badge-${Math.random().toString(36).substr(2, 9)}`;
+							content += `<span id="${badgeId}" class="badge badge-soft-primary badge-link waves-effect waves-light me-1" data-toggle="tooltip" title="Add ${escapeHtml(dom_object)} as target." data-add-url="${escapeHtml(addTargetUrl)}" data-project="${escapeHtml(project_slug)}" data-domain="${escapeHtml(dom_object)}">${escapeHtml(dom_object)}</span>`;
+							
+							// Add secure event listener after DOM insertion
+							setTimeout(function() {
+								var badgeElement = document.getElementById(badgeId);
+								if (badgeElement) {
+									badgeElement.addEventListener('click', function() {
+										add_target(this.dataset.addUrl, this.dataset.project, this.dataset.domain);
+									});
+								}
+							}, 0);
 						}
 					}
 					else{
@@ -1885,12 +1945,24 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 					content += `</div>`
 
 
-					content += `<div class="tab-pane fade" id="v-pills-related" role="tabpanel" aria-labelledby="v-pills-related-tab" data-simplebar style="max-height: 300px; min-height: 300px;">`;
+					content += `<div class="tab-pane fade tab-pane-300-scroll" id="v-pills-related" role="tabpanel" aria-labelledby="v-pills-related-tab" data-simplebar>`;
 
 					if (response.related_domains.length > 0) {
 						for (var domain in response.related_domains) {
 							var dom_object = response.related_domains[domain];
-							content += `<span class="badge badge-soft-primary badge-link waves-effect waves-light me-1" data-toggle="tooltip" title="Add ${dom_object} as target." onclick="add_target('${dom_object}')">${dom_object}</span>`;
+							// Generate unique ID for secure event handling
+							var relatedBadgeId = `related-badge-${Math.random().toString(36).substr(2, 9)}`;
+							content += `<span id="${relatedBadgeId}" class="badge badge-soft-primary badge-link waves-effect waves-light me-1" data-toggle="tooltip" title="Add ${escapeHtml(dom_object)} as target." data-add-url="${escapeHtml(addTargetUrl)}" data-project="${escapeHtml(project_slug)}" data-domain="${escapeHtml(dom_object)}">${escapeHtml(dom_object)}</span>`;
+							
+							// Add secure event listener after DOM insertion
+							setTimeout(function() {
+								var relatedBadgeElement = document.getElementById(relatedBadgeId);
+								if (relatedBadgeElement) {
+									relatedBadgeElement.addEventListener('click', function() {
+										add_target(this.dataset.addUrl, this.dataset.project, this.dataset.domain);
+									});
+								}
+							}, 0);
 						}
 					}
 					else{
@@ -1905,65 +1977,38 @@ function display_whois_on_modal(response, show_add_target_btn=false) {
 
 	if (show_add_target_btn) {
 		content += `<div class="text-center">
-			<button class="btn btn-primary float-end mt-4" type="submit" id="search_whois_toolbox_btn" onclick="add_target('${response['target']}')">Add ${response['target']} as target</button>
+			<button class="btn btn-primary float-end mt-4" type="submit" onclick="add_target('${addTargetUrl}', '${project_slug}', '${response['ip_domain']}')">Add ${response['ip_domain']} as target</button>
 		</div>`
 	}
 
-	$('#modal-content').append(content);
+	// Sanitize with DOMPurify before inserting into the DOM
+	$('#whoisLookupResultModal .modal-body').append(
+		DOMPurify.sanitize(content)
+	);
 	$('[data-toggle="tooltip"]').tooltip();
 
 }
 
 function show_quick_add_target_modal() {
-	// this function will display the modal to add  target
-	$('#modal_title').html('Add target');
-	$('#modal-content').empty();
-	$('#modal-content').append(`
-		If you would like to add IP/CIDRs, multiple domain, Please <a href="/target/add/target">click here.</a>
-		<div class="mb-3">
-			<label for="target_name_modal" class="form-label">Target Name</label>
-			<input class="form-control" type="text" id="target_name_modal" required="" placeholder="yourdomain.com">
-		</div>
-
-		<div class="mb-3">
-			<label for="target_description_modal" class="form-label">Description (Optional)</label>
-			<input class="form-control" type="text" id="target_description_modal" required="" placeholder="Target Description">
-		</div>
-		
-		<div class="mb-3">
-			<label for="h1_handle_modal" class="form-label">Hackerone Target Team Handle (Optional)</label>
-			<input class="form-control" type="text" id="h1_handle_modal" placeholder="hackerone.com/team_handle, Only enter team_handle after /">
-		</div>
-
-		<div class="mb-3">
-			<label for="target_organization_modal" class="form-label">Target Organization (Optional)</label>
-			<input class="form-control" type="text" id="target_organization_modal" placeholder="Target Org">
-		</div>
-
-		<div class="mb-3 text-center">
-			<button class="btn btn-primary float-end" type="submit" id="add_target_modal" onclick="add_quick_target()">Add Target</button>
-		</div>
-
-	`);
-	$('#modal_dialog').modal('show');
+	$('#addTargetModal').modal('show');
 }
 
-function add_quick_target() {
+$(document).on('click', '#add_target_modal', function(){
 	// this function will be a onclick for add target button on add_target modal
-	$('#modal_dialog').modal('hide');
+	$('#addTargetModal').modal('hide');
+	var endpoint_url = $(this).data('url');
+	var current_slug = $(this).data('slug');
 	var domain_name = $('#target_name_modal').val();
 	var description = $('#target_description_modal').val();
 	var h1_handle = $('#h1_handle_modal').val();
 	var organization = $('#target_organization_modal').val();
-	add_target(domain_name, h1_handle = h1_handle, description = description, organization = organization);
-}
+	add_target(endpoint_url, current_slug, domain_name, h1_handle = h1_handle, description = description, organization = organization);
+});
 
 
-function add_target(domain_name, h1_handle = null, description = null, organization = null) {
-	var current_slug = getCurrentProjectSlug();
+function add_target(endpoint_url, current_slug, domain_name, h1_handle = null, description = null, organization = null) {
 	// this function will add domain_name as target
-	console.log('Adding new target ' + domain_name)
-	const add_api = '/api/add/target/?format=json';
+	const add_api = endpoint_url + '?format=json';
 	const data = {
 		'domain_name': domain_name,
 		'h1_team_handle': h1_handle,
@@ -1989,10 +2034,8 @@ function add_target(domain_name, h1_handle = null, description = null, organizat
 				},
 				body: JSON.stringify(data)
 			}).then(function(response) {
-				console.log(response)
 				return response.json();
 			}).then(function(data) {
-				console.log(data)
 				if (data.status) {
 					swal.queue([{
 						title: 'Target Successfully added!',
@@ -2003,7 +2046,7 @@ function add_target(domain_name, h1_handle = null, description = null, organizat
 						padding: '2em',
 						showLoaderOnConfirm: true,
 						preConfirm: function() {
-							window.location = `/scan/${current_slug}/start/${data.domain_id}`;
+							window.location = `${data.initiate_scan_url}`;
 						}
 					}]);
 				} else {
@@ -2023,7 +2066,7 @@ function add_target(domain_name, h1_handle = null, description = null, organizat
 }
 
 
-function loadSubscanHistoryWidget(scan_history_id = null, domain_id = null) {
+function loadSubscanHistoryWidget(endpoint, scan_history_id = null, domain_id = null) {
 	// This function will load the subscan history widget
 	if (scan_history_id) {
 		var data = {
@@ -2037,7 +2080,7 @@ function loadSubscanHistoryWidget(scan_history_id = null, domain_id = null) {
 		}
 	}
 
-	fetch('/api/listSubScans/?format=json', {
+	fetch(endpoint + '?format=json', {
 		method: 'POST',
 		credentials: "same-origin",
 		body: JSON.stringify(data),
@@ -2074,6 +2117,10 @@ function loadSubscanHistoryWidget(scan_history_id = null, domain_id = null) {
 					color = 'primary';
 					bg_color = 'bg-soft-primary';
 					status_badge = '<span class="float-end badge bg-primary">Running</span>';
+				} else if (result_obj.status == 4) {
+					color = 'info';
+					bg_color = 'bg-soft-info';
+					status_badge = '<span class="float-end badge bg-info">Finalizing</span>';
 				}
 
 				$('#subscan_history_widget').append(`
@@ -2110,42 +2157,9 @@ function loadSubscanHistoryWidget(scan_history_id = null, domain_id = null) {
 	});
 }
 
-function get_ips(scan_id=null, domain_id=null){
-	// this function will fetch and render ips in widget
-	var url = '/api/queryIps/?';
-
-	if (scan_id) {
-		url += `scan_id=${scan_id}`;
-	}
-
-	if (domain_id) {
-		url += `target_id=${domain_id}`;
-	}
-
-	url += `&format=json`;
-
-	$.getJSON(url, function(data) {
-		$('#ip-address-count').empty();
-		for (var val in data['ips']){
-			ip = data['ips'][val]
-			badge_color = ip['is_cdn'] ? 'warning' : 'primary';
-			if (scan_id) {
-				$("#ip-address").append(`<span class='badge badge-soft-${badge_color}  m-1 badge-link' data-toggle="tooltip" title="${ip['ports'].length} Ports Open." onclick="get_ip_details('${ip['address']}', scan_id=${scan_id}, domain_id=null)">${ip['address']}</span>`);
-			}
-			else if (domain_id) {
-				$("#ip-address").append(`<span class='badge badge-soft-${badge_color}  m-1 badge-link' data-toggle="tooltip" title="${ip['ports'].length} Ports Open." onclick="get_ip_details('${ip['address']}', scan_id=null, domain_id=${domain_id})">${ip['address']}</span>`);
-			}
-			// $("#ip-address").append(`<span class='badge badge-soft-${badge_color}  m-1' data-toggle="modal" data-target="#tabsModal">${ip['address']}</span>`);
-		}
-		$('#ip-address-count').html(`<span class="badge badge-soft-primary me-1">${data['ips'].length}</span>`);
-		$("body").tooltip({ selector: '[data-toggle=tooltip]' });
-	});
-}
-
-
-function get_technologies(scan_id=null, domain_id=null){
+function get_technologies(endpoint_url, subdomain_endpoint_url, scan_id=null, domain_id=null){
 	// this function will fetch and render tech in widget
-	var url = '/api/queryTechnologies/?';
+	var url = `${endpoint_url}?`;
 
 	if (scan_id) {
 		url += `scan_id=${scan_id}`;
@@ -2162,10 +2176,10 @@ function get_technologies(scan_id=null, domain_id=null){
 		for (var val in data['technologies']){
 			tech = data['technologies'][val]
 			if (scan_id) {
-				$("#technologies").append(`<span class='badge badge-soft-primary  m-1 badge-link' data-toggle="tooltip" title="${tech['count']} Subdomains use this technology." onclick="get_tech_details('${tech['name']}', scan_id=${scan_id}, domain_id=null)">${tech['name']}</span>`);
+				$("#technologies").append(`<span class='badge badge-soft-primary  m-1 badge-link' data-toggle="tooltip" title="${tech['count']} Subdomains use this technology." onclick="get_tech_details('${subdomain_endpoint_url}', '${tech['name']}', scan_id=${scan_id}, domain_id=null)">${tech['name']}</span>`);
 			}
 			else if (domain_id) {
-				$("#technologies").append(`<span class='badge badge-soft-primary  m-1 badge-link' data-toggle="tooltip" title="${tech['count']} Subdomains use this technology." onclick="get_tech_details('${tech['name']}', scan_id=null, domain_id=${domain_id})">${tech['name']}</span>`);
+				$("#technologies").append(`<span class='badge badge-soft-primary  m-1 badge-link' data-toggle="tooltip" title="${tech['count']} Subdomains use this technology." onclick="get_tech_details('${subdomain_endpoint_url}', '${tech['name']}', scan_id=null, domain_id=${domain_id})">${tech['name']}</span>`);
 			}
 		}
 		$('#technologies-count').html(`<span class="badge badge-soft-primary me-1">${data['technologies'].length}</span>`);
@@ -2173,212 +2187,9 @@ function get_technologies(scan_id=null, domain_id=null){
 	});
 }
 
+function get_tech_details(endpoint_subdomain_url, tech, scan_id=null, domain_id=null){
 
-function get_ports(scan_id=null, domain_id=null){
-	// this function will fetch and render ports in widget
-	var url = '/api/queryPorts/?';
-
-	if (scan_id) {
-		url += `scan_id=${scan_id}`;
-	}
-
-	if (domain_id) {
-		url += `target_id=${domain_id}`;
-	}
-
-	url += `&format=json`;
-	$.getJSON(url, function(data) {
-		$('#ports-count').empty();
-		for (var val in data['ports']){
-			port = data['ports'][val]
-			badge_color = port['is_uncommon'] ? 'danger' : 'primary';
-			if (scan_id) {
-				$("#ports").append(`<span class='badge badge-soft-${badge_color}  m-1 badge-link' data-toggle="tooltip" title="${port['description']}" onclick="get_port_details('${port['number']}', scan_id=${scan_id}, domain_id=null)">${port['number']}/${port['service_name']}</span>`);
-			}
-			else if (domain_id){
-				$("#ports").append(`<span class='badge badge-soft-${badge_color}  m-1 badge-link' data-toggle="tooltip" title="${port['description']}" onclick="get_port_details('${port['number']}', scan_id=null, domain_id=${domain_id})">${port['number']}/${port['service_name']}</span>`);
-			}
-		}
-		$('#ports-count').html(`<span class="badge badge-soft-primary me-1">${data['ports'].length}</span>`);
-		$("body").tooltip({ selector: '[data-toggle=tooltip]' });
-	});
-}
-
-
-function get_ip_details(ip_address, scan_id=null, domain_id=null){
-	var port_url = `/api/queryPorts/?ip_address=${ip_address}`;
-	var subdomain_url = `/api/querySubdomains/?ip_address=${ip_address}`;
-
-	if (scan_id) {
-		port_url += `&scan_id=${scan_id}`;
-		subdomain_url += `&scan_id=${scan_id}`;
-	}
-	else if(domain_id){
-		port_url += `&target_id=${domain_id}`;
-		subdomain_url += `&target_id=${domain_id}`;
-	}
-
-	port_url += `&format=json`;
-	subdomain_url += `&format=json`;
-
-	var interesting_badge = `<span class="m-1 badge  badge-soft-danger bs-tooltip" title="Interesting Subdomain">Interesting</span>`;
-
-	var port_loader = `<span class="inner-div spinner-border text-primary align-self-center loader-sm" id="port-modal-loader"></span>`;
-	var subdomain_loader = `<span class="inner-div spinner-border text-primary align-self-center loader-sm" id="subdomain-modal-loader"></span>`;
-
-	// add tab modal title
-	$('#modal_title').html('Details for IP: <b>' + ip_address + '</b>');
-
-	$('#modal-content').empty();
-	$('#modal-tabs').empty();
-
-	$('#modal-content').append(`<ul class='nav nav-tabs nav-bordered' id="modal_tab_nav"></ul><div id="modal_tab_content" class="tab-content"></div>`);
-
-	$('#modal_tab_nav').append(`<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#modal_content_port" aria-expanded="true"><span id="modal-open-ports-count"></span>Open Ports &nbsp;${port_loader}</a></li>`);
-	$('#modal_tab_nav').append(`<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#modal_content_subdomain" aria-expanded="false"><span id="modal-subdomain-count"></span>Subdomains &nbsp;${subdomain_loader}</a></li>`)
-
-	// add content area
-	$('#modal_tab_content').empty();
-	$('#modal_tab_content').append(`<div class="tab-pane show active" id="modal_content_port"></div><div class="tab-pane" id="modal_content_subdomain"></div>`);
-
-	$('#modal-open-ports').append(`<div class="modal-text" id="modal-text-open-port"></div>`);
-	$('#modal-text-open-port').append(`<ul id="modal-open-port-text"></ul>`);
-
-	$('#modal_content_port').append(`<ul id="modal_port_ul"></ul>`);
-	$('#modal_content_subdomain').append(`<ul id="modal_subdomain_ul"></ul>`);
-
-	$.getJSON(port_url, function(data) {
-		$('#modal_content_port').empty();
-		$('#modal_content_port').append(`<p> IP Addresses ${ip_address} has ${data['ports'].length} Open Ports`);
-		$('#modal-open-ports-count').html(`<b>${data['ports'].length}</b>&nbsp;&nbsp;`);
-		for (port in data['ports']){
-			port_obj = data['ports'][port];
-			badge_color = port_obj['is_uncommon'] ? 'danger' : 'info';
-			$("#modal_content_port").append(`<li class="mt-1">${port_obj['description']} <b class="text-${badge_color}">(${port_obj['number']}/${port_obj['service_name']})</b></li>`)
-		}
-		$("#port-modal-loader").remove();
-	});
-
-	$('#modal_dialog').modal('show');
-
-	// query subdomains
-	$.getJSON(subdomain_url, function(data) {
-		$('#modal_content_subdomain').empty();
-		$('#modal_content_subdomain').append(`<p>${data['subdomains'].length} Subdomains are associated with IP ${ip_address}`);
-		$('#modal-subdomain-count').html(`<b>${data['subdomains'].length}</b>&nbsp;&nbsp;`);
-		for (subdomain in data['subdomains']){
-			subdomain_obj = data['subdomains'][subdomain];
-			badge_color = subdomain_obj['http_status'] >= 400 ? 'danger' : '';
-			li_id = get_randid();
-			if (subdomain_obj['http_url']) {
-				$("#modal_content_subdomain").append(`<li class="mt-1" id="${li_id}"><a href='${subdomain_obj['http_url']}' target="_blank" class="text-${badge_color}">${subdomain_obj['name']}</a></li>`)
-			}
-			else {
-				$("#modal_content_subdomain").append(`<li class="mt-1 text-${badge_color}" id="${li_id}">${subdomain_obj['name']}</li>`);
-			}
-
-			if (subdomain_obj['http_status']) {
-				$("#"+li_id).append(get_http_badge(subdomain_obj['http_status']));
-				$('.bs-tooltip').tooltip();
-			}
-
-			if (subdomain_obj['is_interesting']) {
-				$("#"+li_id).append(interesting_badge)
-			}
-
-		}
-		$("#modal-text-subdomain").append(`<span class="float-end text-danger">*Subdomains highlighted are 40X HTTP Status</span>`);
-		$("#subdomain-modal-loader").remove();
-	});
-}
-
-function get_port_details(port, scan_id=null, domain_id=null){
-
-	var ip_url = `/api/queryIps/?port=${port}`;
-	var subdomain_url = `/api/querySubdomains/?port=${port}`;
-
-	if (scan_id) {
-		ip_url += `&scan_id=${scan_id}`;
-		subdomain_url += `&scan_id=${scan_id}`;
-	}
-	else if(domain_id){
-		ip_url += `&target_id=${domain_id}`;
-		subdomain_url += `&target_id=${domain_id}`;
-	}
-
-	ip_url += `&format=json`;
-	subdomain_url += `&format=json`;
-
-	var interesting_badge = `<span class="m-1 badge  badge-soft-danger bs-tooltip" title="Interesting Subdomain">Interesting</span>`;
-	var ip_spinner = `<span class="spinner-border spinner-border-sm me-1" id="ip-modal-loader"></span>`;
-	var subdomain_spinner = `<span class="spinner-border spinner-border-sm me-1" id="subdomain-modal-loader"></span>`;
-
-	$('#modal_title').html('Details for Port: <b>' + port + '</b>');
-
-	$('#modal-content').empty();
-	$('#modal-tabs').empty();
-
-
-	$('#modal-content').append(`<ul class='nav nav-tabs nav-bordered' id="modal_tab_nav"></ul><div id="modal_tab_content" class="tab-content"></div>`);
-
-	$('#modal_tab_nav').append(`<li class="nav-item"><a class="nav-link active" data-bs-toggle="tab" href="#modal_content_ip" aria-expanded="true"><span id="modal-ip-count"></span>IP Address&nbsp;${ip_spinner}</a></li>`);
-	$('#modal_tab_nav').append(`<li class="nav-item"><a class="nav-link" data-bs-toggle="tab" href="#modal_content_subdomain" aria-expanded="false"><span id="modal-subdomain-count"></span>Subdomains&nbsp;${subdomain_spinner}</a></li>`)
-
-	// add content area
-	$('#modal_tab_content').append(`<div class="tab-pane show active" id="modal_content_ip"></div><div class="tab-pane" id="modal_content_subdomain"></div>`);
-
-	$('#modal_content_ip').append(`<ul id="modal_ip_ul"></ul>`);
-	$('#modal_content_subdomain').append(`<ul id="modal_subdomain_ul"></ul>`);
-
-	$('#modal_dialog').modal('show');
-
-	$.getJSON(ip_url, function(data) {
-		$('#modal_ip_ul').empty();
-		$('#modal_ip_ul').append(`<p>${data['ips'].length} IP Addresses have Port ${port} Open`);
-		$('#modal-ip-count').html(`<b>${data['ips'].length}</b>&nbsp;&nbsp;`);
-		for (ip in data['ips']){
-			ip_obj = data['ips'][ip];
-			text_color = ip_obj['is_cdn'] ? 'warning' : '';
-			$("#modal_ip_ul").append(`<li class='mt-1 text-${text_color}'>${ip_obj['address']}</li>`)
-		}
-		$('#modal_ip_ul').append(`<span class="float-end text-warning">*IP Address highlighted are CDN IP Address</span>`);
-		$("#ip-modal-loader").remove();
-	});
-
-	// query subdomains
-	$.getJSON(subdomain_url, function(data) {
-		$('#modal_subdomain_ul').empty();
-		$('#modal_subdomain_ul').append(`<p>${data['subdomains'].length} Subdomains have Port ${port} Open`);
-		$('#modal-subdomain-count').html(`<b>${data['subdomains'].length}</b>&nbsp;&nbsp;`);
-		for (subdomain in data['subdomains']){
-			subdomain_obj = data['subdomains'][subdomain];
-			badge_color = subdomain_obj['http_status'] >= 400 ? 'danger' : '';
-			li_id = get_randid();
-			if (subdomain_obj['http_url']) {
-				$("#modal_subdomain_ul").append(`<li id="${li_id}" class="mt-1"><a href='${subdomain_obj['http_url']}' target="_blank" class="text-${badge_color}">${subdomain_obj['name']}</a></li>`)
-			}
-			else {
-				$("#modal_subdomain_ul").append(`<li class="mt-1 text-${badge_color}" id="${li_id}">${subdomain_obj['name']}</li>`);
-			}
-
-			if (subdomain_obj['http_status']) {
-				$("#"+li_id).append(get_http_badge(subdomain_obj['http_status']));
-				$('.bs-tooltip').tooltip();
-			}
-
-			if (subdomain_obj['is_interesting']) {
-				$("#"+li_id).append(interesting_badge)
-			}
-
-		}
-		$("#modal_subdomain_ul").append(`<span class="float-end text-danger">*Subdomains highlighted are 40X HTTP Status</span>`);
-		$("#subdomain-modal-loader").remove();
-	});
-}
-
-function get_tech_details(tech, scan_id=null, domain_id=null){
-
-	var url = `/api/querySubdomains/?tech=${tech}`;
+	var url = `${endpoint_subdomain_url}?tech=${tech}`;
 
 	if (scan_id) {
 		url += `&scan_id=${scan_id}`;
@@ -2391,26 +2202,27 @@ function get_tech_details(tech, scan_id=null, domain_id=null){
 
 	var interesting_badge = `<span class="m-1 badge  badge-soft-danger bs-tooltip" title="Interesting Subdomain">Interesting</span>`;
 	// render tab modal
-	$('.modal-title').html('Details for Technology: <b>' + tech + '</b>');
+	$('#modal_dialog .modal-title').html('Details for Technology: <b>' + tech + '</b>');
 	$('#modal_dialog').modal('show');
 
-	$('.modal-text').empty();
-	$('#modal-footer').empty();
-	$('.modal-text').append(`<div class='outer-div' id="modal-loader"><span class="inner-div spinner-border text-primary align-self-center loader-sm"></span></div>`);
+	$('#modal_dialog .modal-text').empty();
+	$('#modal_dialog .modal-footer').empty();
+	$('#modal_dialog .modal-text').append(`<div class='outer-div' id="modal-loader"><span class="inner-div spinner-border text-primary align-self-center loader-sm"></span></div>`);
 	// query subdomains
 	$.getJSON(url, function(data) {
-		$('#modal-loader').empty();
-		$('#modal-content').empty();
-		$('#modal-content').append(`${data['subdomains'].length} Subdomains are using ${tech}`);
+		$('#modal_dialog #modal-loader').empty();
+		$('#modal_dialog .modal-text').empty();
+		$('#modal_dialog .modal-text').append(`${data['subdomains'].length} Subdomains are using ${tech}`);
+		const subdomainList = $('<ul></ul>');
 		for (subdomain in data['subdomains']){
 			subdomain_obj = data['subdomains'][subdomain];
 			badge_color = subdomain_obj['http_status'] >= 400 ? 'danger' : '';
 			li_id = get_randid();
 			if (subdomain_obj['http_url']) {
-				$("#modal-content").append(`<li id="${li_id}"><a href='${subdomain_obj['http_url']}' target="_blank" class="text-${badge_color}">${subdomain_obj['name']}</a></li>`)
+				subdomainList.append(`<li id="${li_id}"><a href='${subdomain_obj['http_url']}' target="_blank" class="text-${badge_color}">${subdomain_obj['name']}</a></li>`)
 			}
 			else {
-				$("#modal-content").append(`<li class="text-${badge_color}" id="${li_id}">${subdomain_obj['name']}</li>`);
+				subdomainList.append(`<li class="text-${badge_color}" id="${li_id}">${subdomain_obj['name']}</li>`);
 			}
 
 			if (subdomain_obj['http_status']) {
@@ -2423,10 +2235,11 @@ function get_tech_details(tech, scan_id=null, domain_id=null){
 			}
 
 		}
-		$("#modal-content").append(`<span class="float-end text-danger">*Subdomains highlighted are 40X HTTP Status</span>`);
+		$("#modal_dialog .modal-text").append(subdomainList);
+		$("#modal_dialog .modal-text").append(`<span class="float-end text-danger">*Subdomains highlighted are 40X HTTP Status</span>`);
 		$("#subdomain-modal-loader").remove();
 	}).fail(function(){
-		$('#modal-loader').empty();
+		$('#modal_dialog #modal-loader').empty();
 	});
 }
 
@@ -2452,8 +2265,8 @@ function get_http_badge(http_status){
 }
 
 
-function get_and_render_cve_details(cve_id){
-	var api_url = `/api/tools/cve_details/?cve_id=${cve_id}&format=json`;
+function get_and_render_cve_details(endpoint_url, cve_id){
+	var api_url = `${endpoint_url}?cve_id=${cve_id}&format=json`;
 	Swal.fire({
 		title: 'Fetching CVE Details...'
 	});
@@ -2466,13 +2279,12 @@ function get_and_render_cve_details(cve_id){
 			"Content-Type": "application/json"
 		},
 	}).then(response => response.json()).then(function(response) {
-		console.log(response);
 		swal.close();
 		if (response.status) {
 			$('#xl-modal-title').empty();
 			$('#xl-modal-content').empty();
 			$('#xl-modal-footer').empty();
-			$('#xl-modal_title').html(`CVE Details of ${cve_id}`);
+			$('#xl-modal-title').text(`CVE Details of ${cve_id}`);
 
 			var cvss_score_badge = 'danger';
 
@@ -2496,7 +2308,7 @@ function get_and_render_cve_details(cve_id){
 				<div class="tab-content pt-0">`;
 
 				content += `
-				<div class="tab-pane fade active show" id="v-pills-cve-details" role="tabpanel" aria-labelledby="v-pills-cve-details-tab" data-simplebar style="max-height: 600px; min-height: 600px;">
+				<div class="tab-pane fade active show tab-pane-600-scroll" id="v-pills-cve-details" role="tabpanel" aria-labelledby="v-pills-cve-details-tab" data-simplebar>
 					<h4 class="header-title">${cve_id}</h4>
 					<div class="alert alert-warning" role="alert">
 						${response.result.summary}
@@ -2540,17 +2352,31 @@ function get_and_render_cve_details(cve_id){
 				</div>
 				`;
 
-				content += `<div class="tab-pane fade" id="v-pills-cve-references" role="tabpanel" aria-labelledby="v-pills-cve-references-tab" data-simplebar style="max-height: 600px; min-height: 600px;">
-				<ul>`;
+				let references = response.result.references;
 
-				for (var reference in response.result.references) {
-					content += `<li><a href="${response.result.references[reference]}" target="_blank">${response.result.references[reference]}</a></li>`;
+				// Check if references is a string representation of an array
+				if (typeof references === 'string' && references.startsWith('[') && references.endsWith(']')) {
+					// Remove the brackets and split by comma
+					references = references.slice(1, -1).split(',').map(ref => ref.trim().replace(/^'|'$/g, ''));
 				}
-
-				content += `</ul></div>`;
-
-
-				content += `<div class="tab-pane fade" id="v-pills-affected-products" role="tabpanel" aria-labelledby="v-pills-affected-products-tab" data-simplebar style="max-height: 600px; min-height: 600px;">
+				
+				// Generate HTML content
+				let referencesContent = '';
+				if (Array.isArray(references)) {
+					referencesContent = '<ul>';
+					references.forEach(ref => {
+						referencesContent += `<li><a href="${ref}" target="_blank" rel="noopener noreferrer">${ref}</a></li>`;
+					});
+					referencesContent += '</ul>';
+				} else {
+					referencesContent = `<p>${references}</p>`;
+				}
+				
+				content += `<div class="tab-pane fade tab-pane-600-scroll" id="v-pills-cve-references" role="tabpanel" aria-labelledby="v-pills-cve-references-tab" data-simplebar>
+					${referencesContent}
+				</div>`;
+				
+				content += `<div class="tab-pane fade tab-pane-600-scroll" id="v-pills-affected-products" role="tabpanel" aria-labelledby="v-pills-affected-products-tab" data-simplebar>
 				<ul>`;
 
 				for (var prod in response.result.vulnerable_product) {
@@ -2559,7 +2385,7 @@ function get_and_render_cve_details(cve_id){
 
 				content += `</ul></div>`;
 
-				content += `<div class="tab-pane fade" id="v-pills-affected-versions" role="tabpanel" aria-labelledby="v-pills-affected-versions-tab" data-simplebar style="max-height: 600px; min-height: 600px;">
+				content += `<div class="tab-pane fade tab-pane-600-scroll" id="v-pills-affected-versions" role="tabpanel" aria-labelledby="v-pills-affected-versions-tab" data-simplebar>
 				<ul>`;
 
 				for (var conf in response.result.vulnerable_configuration) {
@@ -2586,7 +2412,7 @@ function get_and_render_cve_details(cve_id){
 }
 
 
-function get_most_vulnerable_target(slug=null, scan_id=null, target_id=null, ignore_info=false, limit=50){
+function get_most_vulnerable_target(endpoint_url, endpoint_vuln_url, slug=null, scan_id=null, target_id=null, ignore_info=false, limit=50){
 	$('#most_vulnerable_target_div').empty();
 	$('#most_vulnerable_spinner').append(`<div class="spinner-border text-primary m-2" role="status"></div>`);
 	var data = {};
@@ -2602,7 +2428,7 @@ function get_most_vulnerable_target(slug=null, scan_id=null, target_id=null, ign
 	data['ignore_info'] = ignore_info;
 	data['limit'] = limit;
 
-	fetch('/api/fetch/most_vulnerable/?format=json', {
+	fetch(endpoint_url, {
 		method: 'POST',
 		credentials: "same-origin",
 		body: JSON.stringify(data),
@@ -2619,20 +2445,20 @@ function get_most_vulnerable_target(slug=null, scan_id=null, target_id=null, ign
 				<table class="table table-borderless table-nowrap table-hover table-centered m-0">
 				<thead>
 				<tr>
-				<th style="width: 60%">Target</th>
-				<th style="width: 30%">Vulnerabilities Count</th>
+				<th class="col-width-60">Target</th>
+				<th class="col-width-30">Vulnerabilities Count</th>
 				</tr>
 				</thead>
 				<tbody id="most_vulnerable_target_tbody">
-				</tbody>²
+				</tbody>
 				</table>
 				`);
 
 			for (var res in response.result) {
 				var targ_obj = response.result[res];
-				var tr = `<tr onclick="window.location='/scan/${slug}/detail/vuln?domain=${targ_obj.name}';" style="cursor: pointer;">`;
+				var tr = `<tr onclick="window.location='${endpoint_vuln_url}?domain=${targ_obj.name}';" class="clickable-row">`;
 				if (scan_id || target_id) {
-					tr = `<tr onclick="window.location='/scan/${slug}/detail/vuln?subdomain=${targ_obj.name}';" style="cursor: pointer;">`;
+					tr = `<tr onclick="window.location='${endpoint_vuln_url}?subdomain=${targ_obj.name}';" class="clickable-row">`;
 				}
 				$('#most_vulnerable_target_tbody').append(`
 					${tr}
@@ -2658,7 +2484,7 @@ function get_most_vulnerable_target(slug=null, scan_id=null, target_id=null, ign
 }
 
 
-function get_most_common_vulnerability(slug=null, scan_id=null, target_id=null, ignore_info=false, limit=50){
+function get_most_common_vulnerability(endpoint_url, endpoint_vuln_url, slug=null, scan_id=null, target_id=null, ignore_info=false, limit=50){
 	$('#most_common_vuln_div').empty();
 	$('#most_common_vuln_spinner').append(`<div class="spinner-border text-primary m-2" role="status"></div>`);
 	var data = {};
@@ -2674,7 +2500,7 @@ function get_most_common_vulnerability(slug=null, scan_id=null, target_id=null, 
 	data['ignore_info'] = ignore_info;
 	data['limit'] = limit;
 
-	fetch('/api/fetch/most_common_vulnerability/?format=json', {
+	fetch(endpoint_url + '?format=json', {
 		method: 'POST',
 		credentials: "same-origin",
 		body: JSON.stringify(data),
@@ -2691,9 +2517,9 @@ function get_most_common_vulnerability(slug=null, scan_id=null, target_id=null, 
 				<table class="table table-borderless table-nowrap table-hover table-centered m-0">
 					<thead>
 						<tr>
-							<th style="width: 60%">Vulnerability Name</th>
-							<th style="width: 20%">Count</th>
-							<th style="width: 20%">Severity</th>
+							<th class="col-width-60">Vulnerability Name</th>
+							<th class="col-width-20">Count</th>
+							<th class="col-width-20">Severity</th>
 						</tr>
 					</thead>
 				<tbody id="most_common_vuln_tbody">
@@ -2727,7 +2553,7 @@ function get_most_common_vulnerability(slug=null, scan_id=null, target_id=null, 
 						vuln_badge = get_severity_badge('Unknown');
 				}
 				$('#most_common_vuln_tbody').append(`
-					<tr onclick="window.location='/scan/${slug}/detail/vuln?vulnerability_name=${vuln_obj.name}';" style="cursor: pointer;">
+					<tr onclick="window.location='${endpoint_vuln_url}?vulnerability_name=${vuln_obj.name}';" class="clickable-row">
 						<td>
 							<h5 class="m-0 fw-normal">${vuln_obj.name}</h5>
 						</td>
@@ -2764,10 +2590,10 @@ function validURL(str) {
 	// checks for valid http url
 	var pattern = new RegExp('^(https?:\\/\\/)?'+ // protocol
 		'((([a-z\\d]([a-z\\d-]*[a-z\\d])*)\\.)+[a-z]{2,}|'+ // domain name
-		'((\\d{1,3}\\.){3}\\d{1,3}))'+ // OR ip (v4) address
-		'(\\:\\d+)?(\\/[-a-z\\d%_.~+]*)*'+ // port and path
-		'(\\?[;&a-z\\d%_.~+=-]*)?'+ // query string
-		'(\\#[-a-z\\d_]*)?$','i'); // fragment locator
+		'((\\\d{1,3}\\.){3}\\d{1,3}))'+ // OR ip (v4) address
+		'(\\\:\\d+)?(\\/[-a-z\\d%_.~+]*)*'+ // port and path
+		'(\\\?[;&a-z\\d%_.~+=-]*)?'+ // query string
+		'(\\\#[-a-z\\d_]*)?$','i'); // fragment locator
 	return !!pattern.test(str);
 }
 
@@ -2794,7 +2620,7 @@ function shadeColor(color, percent) {
 }
 
 
-function add_project_modal(){
+function add_project_modal(endpoint_url){
 	Swal.fire({
 		title: 'Enter the project name',
 		input: 'text',
@@ -2806,7 +2632,7 @@ function add_project_modal(){
 		confirmButtonText: 'Create Project',
 		showLoaderOnConfirm: true,
 		preConfirm: (name) => {
-			return fetch(`/api/action/create/project?name=${name}`)
+			return fetch(`${endpoint_url}?name=${name}`)
 				.then(response => {
 					if (!response.ok) {
 						throw new Error(response.error)
@@ -2821,7 +2647,6 @@ function add_project_modal(){
 			},
 			allowOutsideClick: () => !Swal.isLoading()
 		}).then((result) => {
-			console.log(result);
 			if (result.isConfirmed) {
 				Swal.fire({
 					title: `${result.value.project_name} is created.`,
@@ -2839,7 +2664,6 @@ function reloadPage(){
 
 function render_vuln_offcanvas(vuln){
 	$('#offcanvas').addClass('offcanvas-size-lg');
-	console.log(vuln);
 	var default_color = 'primary';
 	var default_badge_color = 'soft-primary';
 	switch (vuln.severity) {
@@ -2875,20 +2699,15 @@ function render_vuln_offcanvas(vuln){
 	var body = '';
 	title_content += `<i class="mdi mdi-bug-outline me-1 text-${default_color}"></i>`;
 	title_content += `<span class="badge badge-${default_badge_color} text-${default_color}">${vuln.severity}</span>`;
-	title_content += `<span class="text-${default_color} ms-1">${htmlEncode(vuln.name)}</span>`;
+	title_content += `<span class="text-${default_color} ms-1">${vuln.name}</span>`;
 
 	body += `<p><b>ID: </b>${vuln.id}</p>`;
 	body += `<p><b>Discovered on: </b>${vuln.discovered_date}</p>`;
-	body += `<p><b>URL: </b>
-		<a href="${htmlEncode(vuln.http_url)}" 
-			target="_blank" 
-			rel="noopener noreferrer">
-			${split_into_lines(htmlEncode(vuln.http_url), 150)}
-		</a></p>`;
+	body += `<p><b>URL: </b><a href="${vuln.http_url}" target="_blank">${vuln.http_url}</a></p>`;
 	body += `<p><b>Severity: </b>${vuln.severity}<br><b>Type: </b>${vuln.type.toUpperCase()}<br><b>Source: </b> ${vuln.source.toUpperCase()}</p>`;
 
 	if (vuln.description) {
-		description = vuln.description.replace(new RegExp('\r?\n','g'), '<br />');
+		// Sanitize with DOMPurify before inserting into the DOM
 		body += `<div class="accordion custom-accordion mt-2">
 		<h5 class="m-0 position-relative">
 		<a class="custom-accordion-title text-reset d-block"
@@ -2899,7 +2718,7 @@ function render_vuln_offcanvas(vuln){
 		</a>
 		</h5>
 		<div id="description" class="collapse show mt-2">
-		<p>${htmlEncode(description)}</p>
+		<p>${DOMPurify.sanitize(vuln.description.replace(new RegExp('\r?\n','g'), '<br />'))}</p>
 		</div>
 		</div>`;
 	}
@@ -2916,7 +2735,7 @@ function render_vuln_offcanvas(vuln){
 		</a>
 		</h5>
 		<div id="impact" class="collapse show mt-2">
-		<p>${htmlEncode(impact)}</p>
+		<p>${DOMPurify.sanitize(impact)}</p>
 		</div>
 		</div>`;
 	}
@@ -2933,7 +2752,7 @@ function render_vuln_offcanvas(vuln){
 		</a>
 		</h5>
 		<div id="remediation" class="collapse show mt-2">
-		<p>${htmlEncode(remediation)}</p>
+		<p>${DOMPurify.sanitize(remediation)}</p>
 		</div>
 		</div>`;
 	}
@@ -2952,7 +2771,7 @@ function render_vuln_offcanvas(vuln){
 
 	if (vuln.cve_ids.length) {
 		body += `<tr>
-		<td style="width:30%">
+		<td class="col-width-30">
 		<b>CVE IDs</b>
 		</td>
 		<td>`;
@@ -2967,7 +2786,7 @@ function render_vuln_offcanvas(vuln){
 
 	if (vuln.cwe_ids != null && vuln.cwe_ids.length) {
 		body += `<tr>
-		<td style="width:30%">
+		<td class="col-width-30">
 		<b>CWE IDs</b>
 		</td>
 		<td>`
@@ -2990,7 +2809,7 @@ function render_vuln_offcanvas(vuln){
 		}
 
 		body += `<tr>
-		<td style="width:30%">
+		<td class="col-width-30">
 		<b>CVSS Score</b>
 		</td>
 		<td>
@@ -3001,7 +2820,7 @@ function render_vuln_offcanvas(vuln){
 
 	if (vuln.cvss_metrics) {
 		body += `<tr>
-		<td style="width:30%">
+		<td class="col-width-30">
 		<b>CVSS Metrics</b>
 		</td>
 		<td>
@@ -3027,20 +2846,20 @@ function render_vuln_offcanvas(vuln){
 		<div id="nuclei_div" class="collapse mt-2">
 		<table>
 		<tr>
-		<td style="width:20%"><b>Template</b></td>
-		<td>${htmlEncode(vuln.template)}</td>
+		<td class="col-width-20"><b>Template</b></td>
+		<td>${vuln.template}</td>
 		</tr>
 		<tr>
-		<td style="width:20%"><b>Template URL</b></td>
-		<td><a target="_blank" href="${htmlEncode(vuln.template_url)}">${htmlEncode(vuln.template_url)}</a></td>
+		<td class="col-width-20"><b>Template URL</b></td>
+		<td><a target="_blank" href="${vuln.template_url}">${vuln.template_url}</a></td>
 		</tr>
 		<tr>
-		<td style="width:20%"><b>Template ID</b></td>
-		<td>${htmlEncode(vuln.template_id)}</td>
+		<td class="col-width-20"><b>Template ID</b></td>
+		<td>${vuln.template_id}</td>
 		</tr>
 		<tr>
-		<td style="width:20%"><b>Matcher Name</b></td>
-		<td>${htmlEncode(vuln.matcher_name)}</td>
+		<td class="col-width-20"><b>Matcher Name</b></td>
+		<td>${vuln.matcher_name}</td>
 		</tr>
 		</table>
 		</div>
@@ -3089,13 +2908,6 @@ function render_vuln_offcanvas(vuln){
 	var http_request = vuln.request ? vuln.request : '';
 	var http_response = vuln.response ? vuln.response : '';
 
-	http_request = http_request.replace(new RegExp('\r?\n','g'), '<br />');
-	http_response = http_response.replace(new RegExp('&#13;&#10;','g'), '<br />');
-	
-	http_request = htmlEncode(http_request);
-	http_response = htmlEncode(http_response);
-
-
 	body += `<div class="accordion custom-accordion mt-2">
 	<h5 class="m-0 position-relative">
 	<a class="custom-accordion-title text-reset d-block"
@@ -3106,7 +2918,7 @@ function render_vuln_offcanvas(vuln){
 	</a>
 	</h5>
 	<div id="request" class="collapse mt-2">
-	<code>${http_request}</code>
+	<pre>${http_request}</pre>
 	</div>
 	</div>`;
 
@@ -3120,34 +2932,44 @@ function render_vuln_offcanvas(vuln){
 	</a>
 	</h5>
 	<div id="response" class="collapse mt-2">
-	<code>${http_response}</code>
+	<pre>${http_response}</pre>
 	</div>
 	</div>`;
 
-	if (vuln.references.length) {
-		body += `<div class="accordion custom-accordion mt-2">
-		<h5 class="m-0 position-relative">
-		<a class="custom-accordion-title text-reset d-block"
-		data-bs-toggle="collapse" href="#references"
-		aria-expanded="true" aria-controls="collapseNine">
-		References <i
-		class="mdi mdi-chevron-down accordion-arrow"></i>
-		</a>
-		</h5>
-		<div id="references" class="collapse show mt-2">
-		<ul>`;
+	let references = vuln.references;
 
-		vuln.references.forEach(reference => {
-			body += `<li><a href="${htmlEncode(reference.url)}" target="_blank">${htmlEncode(reference.url)}</a></li>`;
-		});
-
-		body += `
-		</ul>
-		</div>
-		</div>`;
+	// Check if references is a string representation of an array
+	if (typeof references === 'string' && references.startsWith('[') && references.endsWith(']')) {
+		// Remove the brackets and split by comma
+		references = references.slice(1, -1).split(',').map(ref => ref.trim().replace(/^'|'$/g, ''));
 	}
 
-	if (vuln.is_gpt_used) {
+	// Generate HTML content
+	let referencesContent = '';
+	if (Array.isArray(references)) {
+		referencesContent = '<ul>';
+		references.forEach(ref => {
+			referencesContent += `<li><a href="${ref}" target="_blank" rel="noopener noreferrer">${ref}</a></li>`;
+		});
+		referencesContent += '</ul>';
+	} else {
+		referencesContent = `<p>${references}</p>`;
+	}
+
+	body += `<div class="accordion custom-accordion mt-2">
+    <h5 class="m-0 position-relative">
+        <a class="custom-accordion-title text-reset d-block"
+           data-bs-toggle="collapse" href="#references"
+           aria-expanded="true" aria-controls="collapseNine">
+           References <i class="mdi mdi-chevron-down accordion-arrow"></i>
+        </a>
+    </h5>
+    <div id="references" class="collapse show mt-2">
+        ${referencesContent}
+    </div>
+</div>`;
+
+	if (vuln.is_llm_used) {
 		body += `<small class="text-muted float-end">(LLM was used to generate vulnerability details.)</small>`;
 	}
 
@@ -3172,45 +2994,82 @@ function showSwalLoader(title, text){
 	});
 }
 
-async function send_gpt_api_request(vuln_id){
-	const api = "/api/tools/gpt_vulnerability_report/?format=json&id=" + vuln_id;
-	try {
-		const response = await fetch(api, {
-				method: 'GET',
-				credentials: "same-origin",
-				headers: {
-					"X-CSRFToken": getCookie("csrftoken")
-				}
-		});
-		if (!response.ok) {
-			throw new Error('Request failed');
-		}
-		const data = await response.json();
-		return data;
-	} catch (error) {
-		throw new Error('Request failed');
-	}
+// Ensures a query param is set exactly once on a URL (works with relative URLs)
+function setUrlParam(url, key, value) {
+    try {
+        const u = new URL(url, window.location.origin);
+        u.searchParams.set(key, value);
+        return u.pathname + (u.search || '') + (u.hash || '');
+    } catch (e) {
+        // Fallback simple append/replace
+        const hasQuestion = url.includes('?');
+        const regex = new RegExp(`([?&])${key}=[^&]*`);
+        if (regex.test(url)) {
+            // Use a function to preserve the original separator from the match
+            return url.replace(regex, (match, sep) => `${sep}${key}=${encodeURIComponent(value)}`);
+        }
+        return url + (hasQuestion ? '&' : '?') + `${key}=${encodeURIComponent(value)}`;
+    }
+}
+
+async function send_llm_api_request(endpoint_url, vuln_id){
+    const sep = endpoint_url.includes('?') ? '&' : '?';
+    const api = `${endpoint_url}${sep}format=json&id=${vuln_id}`;
+    try {
+        const response = await fetch(api, {
+            method: 'GET',
+            credentials: 'same-origin',
+            headers: {
+                'X-CSRFToken': getCookie('csrftoken')
+            }
+        });
+        // Always try to parse JSON to allow UI handling of non-2xx responses
+        let data;
+        try {
+            data = await response.json();
+        } catch (jsonError) {
+            // Log the error for debugging without masking server-side issues
+            console.error('JSON parse error:', jsonError);
+            return {
+                status: false,
+                error: 'Failed to parse server response as JSON',
+                details: jsonError.message || jsonError.toString()
+            };
+        }
+        if (!response.ok) {
+            // Return structured error so caller can decide next step (e.g., show config dialog)
+            return (data && typeof data === 'object')
+                ? data
+                : { status: false, error: 'Request failed' };
+        }
+        return data;
+    } catch (error) {
+        return { status: false, error: 'Network error', details: error.message || error.toString() };
+    }
 }
 
 
-async function fetch_gpt_vuln_details(id, title) {
+async function fetch_llm_vuln_details(endpoint_url, id, title) {
 	var loader_title = "Loading...";
-	var text = 'Please wait while the GPT is generating vulnerability description.'
+	var text = 'Please wait while the LLM is generating vulnerability description.';
 	try {
 		showSwalLoader(loader_title, text);
-		const data = await send_gpt_api_request(id);
+        const data = await send_llm_api_request(endpoint_url, id);
 		Swal.close();
-		console.log(data);
-		if (data.status) {
-			render_gpt_vuln_modal(data, title);
+        if (data.status) {
+            render_llm_vuln_modal(data, title, endpoint_url, id);
 		}
 		else{
 			Swal.close();
-			Swal.fire({
-				icon: 'error',
-				title: 'Oops...',
-				text: data.error,
-			});
+			if (data.error_code === 'LLM_CONFIG_REQUIRED') {
+				showLLMConfigChoiceDialog(endpoint_url, id, title, data);
+			} else {
+				Swal.fire({
+					icon: 'error',
+					title: 'Oops...',
+					text: data.error,
+				});
+			}
 		}
 	} catch (error) {
 		console.error(error);
@@ -3224,32 +3083,172 @@ async function fetch_gpt_vuln_details(id, title) {
 }
 
 
-function render_gpt_vuln_modal(data, title){
-	$('#modal-title').empty();
-	$('#modal-content').empty();
-	$('#modal-footer').empty();
-	$('#modal_title').html(`Vulnerability detail for ${title}`);
+function render_llm_vuln_modal(data, title, endpoint_url, vuln_id){
+    // Change modal size to xl
+    $('#modal_dialog .modal-dialog').removeClass('modal-lg').addClass('modal-xl');
 
-	var modal_content = `
-		<h4>Description</h4>
-		<p>${data.description}</p>
-		<h4>Impact</h4>
-		<p>${data.impact}</p>
-		<h4>Remediation</h4>
-		<p>${data.remediation}</p>
-		<h4>References</h4>
-		<p><ul>
-	`;
+    $('#modal_dialog .modal-title').empty();
+    $('#modal_dialog .modal-text').empty();
+    $('#modal_dialog .modal-footer').empty();
+    // Set title as text to prevent XSS
+    $('#modal_dialog .modal-title').text('Vulnerability detail for ' + title);
 
-	data.references.forEach(reference => {
-		modal_content += `<li><a href="${reference}" target="_blank">${reference}</a></li>`;
-	});
+    // Create badge element using textContent assignment to prevent XSS
+    let $modelBadge = null;
+    const safeModel = data.llm_model ? DOMPurify.sanitize(String(data.llm_model), {ALLOWED_TAGS: [], ALLOWED_ATTR: []}) : null;
+    if (safeModel) {
+        $modelBadge = $('<span>')
+            .addClass('badge bg-soft-primary text-primary mb-3 d-inline-block')
+            .text(`Generated by ${safeModel}`);
+    }
+    const bodyHtml = `
+        <h4>Description</h4>
+        <p>${data.description}</p>
+        <h4>Impact</h4>
+        <p>${data.impact}</p>
+        <h4>Remediation</h4>
+        <p>${data.remediation}</p>
+        <h4>References</h4>
+        <p>${data.references}</p>
+        <div class="text-center mt-4">
+            <div class="btn-group" role="group">
+                <button class="btn btn-primary" id="btn-regenerate-vuln-llm">
+                    <i class="fe-refresh-cw me-1"></i>
+                    Generate New Analysis
+                </button>
+                <button class="btn btn-danger" id="btn-delete-vuln-llm">
+                    <i class="fe-trash-2 me-1"></i>
+                    Delete Current Analysis
+                </button>
+            </div>
+        </div>`;
 
-	modal_content += '</ul></p>';
+    const $modalText = $('#modal_dialog .modal-text');
+    if ($modelBadge) {
+        $modalText.append($modelBadge);
+    }
+    $modalText.append(
+        DOMPurify.sanitize(bodyHtml)
+    );
+    $('#modal_dialog').modal('show');
 
-	$('#modal-content').append(modal_content);
-	$('#modal_dialog').modal('show');
+    // Bind actions
+    $('#btn-regenerate-vuln-llm').off('click').on('click', async () => {
+        const $btn = $('#btn-regenerate-vuln-llm');
+        const $modal = $('#modal_dialog');
+        let $spinner = $modal.find('.modal-spinner');
+        if ($spinner.length === 0) {
+            $spinner = $('<div class="modal-spinner text-center my-3"><span class="spinner-border" role="status" aria-hidden="true"></span> Regenerating...</div>');
+            $modal.find('.modal-footer').prepend($spinner);
+        }
+        $spinner.show();
+        $btn.prop('disabled', true);
+        try {
+            const forcedUrl = setUrlParam(endpoint_url, 'force_regenerate', 'true');
+            await showModelSelectionDialog(forcedUrl, vuln_id, { mode: 'vuln', force_regenerate: true, vuln_title: title });
+        } catch (e) {
+            console.error(e);
+            Swal.fire({ icon: 'error', title: 'Error', text: 'Failed to regenerate analysis.' });
+        } finally {
+            $spinner.hide();
+            $btn.prop('disabled', false);
+        }
+    });
+
+    $('#btn-delete-vuln-llm').off('click').on('click', async () => {
+        try {
+            const api = setUrlParam(endpoint_url, 'id', vuln_id);
+            const result = await Swal.fire({
+                title: 'Delete Analysis?',
+                text: 'This will permanently delete the current vulnerability analysis. This action cannot be undone.',
+                icon: 'warning', showCancelButton: true,
+                confirmButtonColor: '#d33', cancelButtonColor: '#3085d6',
+                confirmButtonText: 'Yes, delete it!', cancelButtonText: 'Cancel'
+            });
+            if (!result.isConfirmed) return;
+
+            showSwalLoader('Deleting...', 'Please wait while the analysis is being deleted.');
+            const resp = await fetch(api, { method: 'DELETE', headers: { 'X-CSRFToken': getCookie('csrftoken') } });
+            const js = await resp.json();
+            Swal.close();
+            if (js.status) {
+                Swal.fire({ icon: 'success', title: 'Deleted!', text: 'The analysis has been deleted successfully.', showConfirmButton: false, timer: 1500 });
+                $('#modal_dialog').modal('hide');
+            } else {
+                throw new Error(js.error || 'Failed to delete analysis');
+            }
+        } catch (e) {
+            console.error(e);
+            Swal.fire({ icon: 'error', title: 'Error', text: e.message || 'Something went wrong while deleting the analysis!' });
+        }
+    });
 }
+
+// Show configuration choice dialog when LLM config is missing/invalid
+function showLLMConfigChoiceDialog(endpoint_url, vuln_id, title, info){
+    const options = [];
+    // Option: add GPT API key (if GPT selected without key)
+    if (info && info.is_gpt_selected && info.openai_key_missing) {
+        options.push(`
+            <button class="btn btn-primary w-100 mb-2" id="btn-add-openai-key" type="button">
+                Add OpenAI API Key
+            </button>
+        `);
+    }
+    // Option: choose Ollama model (if server reachable and at least one model)
+    if (info && info.ollama_available && info.has_ollama_models) {
+        options.push(`
+            <button class="btn btn-success w-100 mb-2" id="btn-choose-ollama-model" type="button">
+                Choose Ollama Model
+            </button>
+        `);
+    }
+    // Always include cancel
+    options.push(`
+        <button class="btn btn-outline-secondary w-100" id="btn-cancel-llm-config" type="button">Cancel</button>
+    `);
+
+    $('#modal_dialog .modal-dialog').removeClass('modal-xl').addClass('modal-lg');
+    $('#modal_dialog .modal-title').text('LLM configuration required');
+    $('#modal_dialog .modal-text').html(`
+        <p>
+            The current LLM configuration is incomplete. Please choose an option:
+        </p>
+        <div class="d-grid gap-2">
+            ${options.join('')}
+        </div>
+    `);
+    $('#modal_dialog .modal-footer').empty();
+    $('#modal_dialog').modal('show');
+
+    // Bind click handlers safely (no inline JS)
+    const chooseBtn = document.getElementById('btn-choose-ollama-model');
+    if (chooseBtn) {
+        chooseBtn.addEventListener('click', function() {
+            $('#modal_dialog').modal('hide');
+            showModelSelectionDialog(endpoint_url, vuln_id, {
+                mode: 'vuln',
+                force_regenerate: false,
+                vuln_title: title || ''
+            });
+        });
+    }
+    
+    const addOpenAIBtn = document.getElementById('btn-add-openai-key');
+    if (addOpenAIBtn) {
+        addOpenAIBtn.addEventListener('click', function() {
+            window.location.href = '/scanEngine/api_vault';
+        });
+    }
+    
+    const cancelBtn = document.getElementById('btn-cancel-llm-config');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', function() {
+            $('#modal_dialog').modal('hide');
+        });
+    }
+}
+
 
 
 function get_datatable_col_index(lookup, cols){
@@ -3258,81 +3257,389 @@ function get_datatable_col_index(lookup, cols){
 }
 
 
-function endpoint_datatable_col_visibility(endpoint_table){
-	if(!$('#end_http_status_filter_checkbox').is(":checked")){
-		endpoint_table.column(2).visible(false);
-	}
-	if(!$('#end_page_title_filter_checkbox').is(":checked")){
-		endpoint_table.column(3).visible(false);
-	}
-	if(!$('#end_tags_filter_checkbox').is(":checked")){
-		endpoint_table.column(4).visible(false);
-	}
-	if(!$('#end_content_type_filter_checkbox').is(":checked")){
-		endpoint_table.column(5).visible(false);
-	}
-	if(!$('#end_content_length_filter_checkbox').is(":checked")){
-		endpoint_table.column(6).visible(false);
-	}
-	if(!$('#end_response_time_filter_checkbox').is(":checked")){
-		endpoint_table.column(9).visible(false);
-	}
+function endpoint_datatable_col_visibility(endpoint_table, columns){
+    const getIndex = (name) => get_datatable_col_index(name, columns);
+    if(!$('#end_http_status_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('http_status')).visible(false);
+    }
+    if(!$('#end_page_title_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('page_title')).visible(false);
+    }
+    if(!$('#end_tags_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('matched_gf_patterns')).visible(false);
+    }
+    if(!$('#end_content_type_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('content_type')).visible(false);
+    }
+    if(!$('#end_content_length_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('content_length')).visible(false);
+    }
+    // Always keep techs and webserver hidden in columns; they are shown inline under HTTP URL
+    const idxTechs = getIndex('techs');
+    if (idxTechs > -1) {
+        endpoint_table.column(idxTechs).visible(false);
+    }
+    const idxWebserver = getIndex('webserver');
+    if (idxWebserver > -1) {
+        endpoint_table.column(idxWebserver).visible(false);
+    }
+    if(!$('#end_response_time_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('response_time')).visible(false);
+    }
+    if(!$('#end_screenshot_filter_checkbox').is(":checked")){
+        endpoint_table.column(getIndex('screenshot_path')).visible(false);
+    }
 }
 
 
-async function send_gpt__attack_surface_api_request(subdomain_id){
-	const api = `/api/tools/gpt_get_possible_attacks/?format=json&subdomain_id=${subdomain_id}`;
-	try {
-		const response = await fetch(api, {
-				method: 'GET',
-				credentials: "same-origin",
-				headers: {
-					"X-CSRFToken": getCookie("csrftoken")
+async function send_llm__attack_surface_api_request(endpoint_url, id, force_regenerate = false, check_only = false, llm_model = null) {
+    const params = new URLSearchParams({
+        subdomain_id: id,
+        force_regenerate: force_regenerate,
+        check_only: check_only
+    });
+    
+    // Only add llm_model if it's not null
+    if (llm_model) {
+        params.append('llm_model', llm_model);
+    }
+    
+    const response = await fetch(`${endpoint_url}?${params}`);
+    return await response.json();
+}
+
+async function regenerateAttackSurface(endpoint_url, id) {
+    try {
+        // Show model selection dialog with force_regenerate flag
+        await showModelSelectionDialog(endpoint_url, id, true);
+    } catch (error) {
+        console.error(error);
+        Swal.fire({
+            icon: 'error',
+            title: 'Error',
+            text: 'Something went wrong while regenerating the analysis.',
+        });
+    }
+}
+
+async function show_attack_surface_modal(endpoint_url, id) {
+    try {
+        // First check if we have cached results without triggering analysis
+        const initialResponse = await send_llm__attack_surface_api_request(endpoint_url, id, false, true);
+        
+        if (initialResponse.status && initialResponse.description) {
+            showAttackSurfaceModal(initialResponse, endpoint_url, id);
+            return;
+        }
+        
+        // If no cached results, show model selection
+        await showModelSelectionDialog(endpoint_url, id, { mode: 'attack' });
+    } catch (error) {
+        console.error(error);
+        Swal.fire({
+            icon: 'error',
+            title: 'Error',
+            text: 'Something went wrong!',
+        });
+    }
+}
+
+async function showModelSelectionDialog(endpoint_url, id, optsOrForce = false) {
+    try {
+        // Fetch models from the unified endpoint that combines GPT and Ollama models
+        const response = await fetch('/api/tools/llm_models/');
+        const data = await response.json();
+        
+        if (!data.status) {
+            throw new Error(data.error || 'Failed to fetch models');
+        }
+
+        // Change modal size to xl
+        $('#modal_dialog .modal-dialog').removeClass('modal-lg').addClass('modal-xl');
+
+        // Resolve options for reuse in attack surface and vulnerabilities
+        let mode = 'attack';
+        let force_regenerate = false;
+        let vuln_title = '';
+        if (typeof optsOrForce === 'boolean') {
+            force_regenerate = optsOrForce;
+        } else if (optsOrForce && typeof optsOrForce === 'object') {
+            mode = optsOrForce.mode || 'attack';
+            force_regenerate = !!optsOrForce.force_regenerate;
+            vuln_title = optsOrForce.vuln_title || '';
+        }
+
+        // Unified confirm handler
+        window.confirmLLMModelSelection = async () => {
+			const selectedModel = $('input[name="llm_model"]:checked').val();
+			if (!selectedModel) {
+				Swal.fire({
+					title: 'Error',
+					text: 'Please select a model',
+					icon: 'error'
+				});
+				return;
+			}
+		
+			try {
+				// Update selected model in database first
+				const encoded_model = encodeURIComponent(selectedModel);
+				const updateResponse = await fetch(`/api/tool/ollama/${encoded_model}/`, {
+					method: 'PUT',
+					headers: {
+						'Content-Type': 'application/json',
+						'X-CSRFToken': getCookie('csrftoken')
+					},
+					body: JSON.stringify({ model: selectedModel })
+				});
+				
+				const updateData = await updateResponse.json();
+				if (!updateData.status) {
+					throw new Error('Failed to update selected model');
 				}
-		});
-		if (!response.ok) {
-			throw new Error('Request failed');
-		}
-		const data = await response.json();
-		return data;
-	} catch (error) {
-		throw new Error('Request failed');
-	}
+                if (mode === 'attack') {
+                    // Then proceed with attack surface analysis
+                    var loader_title = 'Loading...';
+                    var text = 'Please wait while the LLM is generating attack surface.';
+                    showSwalLoader(loader_title, text);
+                    const result = await send_llm__attack_surface_api_request(endpoint_url, id, force_regenerate, false, selectedModel);
+                    Swal.close();
+                    
+                    if (result.status) {
+                        showAttackSurfaceModal(result, endpoint_url, id);
+                    } else {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Oops...',
+                            text: result.error,
+                        });
+                    }
+                } else {
+                    // Vulnerability details flow: close modal and retry fetch
+                    $('#modal_dialog').modal('hide');
+                    await fetch_llm_vuln_details(endpoint_url, id, vuln_title);
+                }
+            } catch (error) {
+                console.error(error);
+                Swal.close();
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Oops...',
+                    text: 'Something went wrong!',
+                });
+            }
+        };
+
+        // Continue with existing model selection UI code...
+        const allModels = data.models;
+        const selectedModel = data.selected_model;
+
+        let modelOptions = '';
+        allModels.forEach(model => {
+            const modelName = model.name;
+            const capabilities = model.capabilities || {};
+            const isLocal = model.is_local || false;
+            
+            modelOptions += `
+                <div class="col-md-4 mt-2">
+                    <div class="card project-box h-100 model-selection-card" 
+                         onclick="document.getElementById('${modelName}').click()">
+                        <div class="card-body p-2 pt-3 d-flex flex-column">
+                            <div class="form-check">
+                                <input class="form-check-input" type="radio" name="llm_model" 
+                                    id="${modelName}" value="${modelName}" 
+                                    ${modelName === selectedModel ? 'checked' : ''}>
+                                <h5 class="mt-0">
+                                    <span class="${modelName === selectedModel ? 'text-success' : ''}">${modelName} 
+                                        ${modelName === selectedModel ? '<span class="badge bg-soft-primary text-primary ms-2">Selected</span>' : ''}
+                                    </span>
+                                </h5>
+                                <p>${!isLocal ? '<span class="badge bg-soft-warning text-warning mt-auto">Remote Model - API Key Required</span>' : '<span class="badge bg-soft-success text-success mt-auto">Locally installed model</span>'}</p>
+                                <p class="mb-1 small flex-grow-1">
+                                    <span class="pe-2 text-nowrap d-inline-block">
+                                        <i class="mdi mdi-database text-info"></i>
+                                        ${isLocal ? 'Local model' : 'OpenAI'}
+                                    </span>
+                                    ${model.details ? `
+                                        <span class="text-nowrap d-inline-block">
+                                            <i class="mdi mdi-family-tree text-success"></i>
+                                            ${model.details.family}
+                                        </span>
+                                        <br>
+                                        <span class="text-nowrap d-inline-block">
+                                            <i class="mdi mdi-numeric text-info"></i>
+                                            <b>${model.details.parameter_size}</b> Parameters
+                                        </span>
+                                    ` : ''}
+                                    <br>
+                                    <br>
+                                    <span class="text-muted w-100 d-inline-block">
+                                        <i class="mdi mdi-star text-warning"></i>
+                                        Best for:
+                                        <ul class="list-unstyled mt-1 ms-3">
+                                            ${capabilities.best_for ? capabilities.best_for.map(cap => 
+                                                `<li><i class="mdi mdi-check-circle text-success me-1"></i>${cap}</li>`
+                                            ).join('') : '<li><i class="mdi mdi-check-circle text-success me-1"></i>General analysis</li>'}
+                                        </ul>
+                                    </span>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+        });
+
+        $('#modal_dialog .modal-title').html('Select LLM Model');
+        $('#modal_dialog .modal-text').empty();
+        $('#modal_dialog .modal-text').append(`
+            <div class="mb-3 row">
+                <p>Select the LLM model to use:</p>
+                ${modelOptions}
+            </div>
+            <div class="mb-3 text-center">
+                <button class="btn btn-primary" type="button" onclick="window.confirmLLMModelSelection()">Continue</button>
+            </div>
+        `);
+        
+        $('#modal_dialog').modal('show');
+    } catch (error) {
+        console.error(error);
+        Swal.fire({
+            icon: 'error',
+            title: 'Error',
+            text: 'Unable to fetch LLM models. Please check configuration.',
+            footer: '<a href="/scanEngine/llm_toolkit/">Configure LLM models</a>'
+        });
+    }
 }
 
+async function deleteAttackSurfaceAnalysis(endpoint_url, id) {
+    try {
+        const result = await Swal.fire({
+            title: 'Delete Analysis?',
+            text: "This will permanently delete the current attack surface analysis. This action cannot be undone.",
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#d33',
+            cancelButtonColor: '#3085d6',
+            confirmButtonText: 'Yes, delete it!',
+            cancelButtonText: 'Cancel'
+        });
 
-async function show_attack_surface_modal(id){
-	var loader_title = "Loading...";
-	var text = 'Please wait while the GPT is generating attack surface.'
-	try {
-		showSwalLoader(loader_title, text);
-		const data = await send_gpt__attack_surface_api_request(id);
-		Swal.close();
-		if (data.status) {
-			$('#modal_title').html(`Attack Surface Suggestion for ${data.subdomain_name} (BETA)`);
-			$('#modal-content').empty();
-			$('#modal-content').append(data.description.replace(new RegExp('\r?\n','g'), '<br />'));
-			$('#modal_dialog').modal('show');
-		}
-		else{
-			Swal.close();
-			Swal.fire({
-				icon: 'error',
-				title: 'Oops...',
-				text: data.error,
-			});
-		}
-	} catch (error) {
-		console.error(error);
-		Swal.close();
-		Swal.fire({
-			icon: 'error',
-			title: 'Oops...',
-			text: 'Something went wrong!',
-		});
-	}
+        if (result.isConfirmed) {
+            showSwalLoader("Deleting...", "Please wait while the analysis is being deleted.");
+            
+            const response = await fetch(`${endpoint_url}?subdomain_id=${id}`, {
+                method: 'DELETE',
+                headers: {
+                    'X-CSRFToken': getCookie('csrftoken')
+                }
+            });
+            
+            const data = await response.json();
+            Swal.close();
+            
+            if (data.status) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Deleted!',
+                    text: 'The analysis has been deleted successfully.',
+                    showConfirmButton: false,
+                    timer: 1500
+                });
+                $('#modal_dialog').modal('hide');
+            } else {
+                throw new Error(data.error || 'Failed to delete analysis');
+            }
+        }
+    } catch (error) {
+        console.error(error);
+        Swal.fire({
+            icon: 'error',
+            title: 'Error',
+            text: error.message || 'Something went wrong while deleting the analysis!'
+        });
+    }
 }
 
+function showAttackSurfaceModal(data, endpoint_url, id) {
+    const header = 'Attack Surface Suggestion for ' + data.subdomain_name;
+    const html = data.description;
+    $('#modal_dialog .modal-dialog').removeClass('modal-lg').addClass('modal-xl');
+    // Use text() to avoid HTML injection via subdomain name
+    $('#modal_dialog .modal-title').text(header);
+    $('#modal_dialog .modal-text').empty();
+    $('#modal_dialog .modal-text').append(
+        DOMPurify.sanitize(html) +
+        `<div class="text-center mt-4">
+            <div class="btn-group" role="group">
+                <button class="btn btn-primary" id="btn-as-regenerate">
+                    <i class="fe-refresh-cw me-1"></i>
+                    Generate New Analysis
+                </button>
+                <button class="btn btn-danger" id="btn-as-delete">
+                    <i class="fe-trash-2 me-1"></i>
+                    Delete Current Analysis
+                </button>
+            </div>
+        </div>`
+    );
+    $('#modal_dialog').modal('show');
+    $('#btn-as-regenerate').off('click').on('click', async () => {
+        const $btn = $('#btn-as-regenerate');
+        const $otherBtn = $('#btn-as-delete');
+        const $modal = $('#modal_dialog');
+        let $spinner = $modal.find('.modal-spinner');
+        if ($spinner.length === 0) {
+            $spinner = $('<div class="modal-spinner text-center my-3"><span class="spinner-border" role="status" aria-hidden="true"></span> Regenerating...</div>');
+            $modal.find('.modal-footer').prepend($spinner);
+        }
+        $spinner.show();
+        $btn.prop('disabled', true);
+        $otherBtn.prop('disabled', true);
+        try {
+            await regenerateAttackSurface(endpoint_url, id);
+        } catch (error) {
+            console.error(error);
+            Swal.fire({
+                icon: 'error',
+                title: 'Error',
+                text: 'Failed to regenerate attack surface analysis. Please try again.'
+            });
+        } finally {
+            $spinner.hide();
+            $btn.prop('disabled', false);
+            $otherBtn.prop('disabled', false);
+        }
+    });
+    $('#btn-as-delete').off('click').on('click', async () => {
+        const $btn = $('#btn-as-delete');
+        const $otherBtn = $('#btn-as-regenerate');
+        const $modal = $('#modal_dialog');
+        let $spinner = $modal.find('.modal-spinner');
+        if ($spinner.length === 0) {
+            $spinner = $('<div class="modal-spinner text-center my-3"><span class="spinner-border" role="status" aria-hidden="true"></span> Deleting...</div>');
+            $modal.find('.modal-footer').prepend($spinner);
+        }
+        $spinner.show();
+        $btn.prop('disabled', true);
+        $otherBtn.prop('disabled', true);
+        try {
+            await deleteAttackSurfaceAnalysis(endpoint_url, id);
+        } catch (error) {
+            console.error(error);
+            Swal.fire({
+                icon: 'error',
+                title: 'Error',
+                text: 'Failed to delete attack surface analysis. Please try again.'
+            });
+        } finally {
+            $spinner.hide();
+            $btn.prop('disabled', false);
+            $otherBtn.prop('disabled', false);
+        }
+    });
+}
 
 function convertToCamelCase(inputString) {
 	// Converts camel case string to title
@@ -3344,7 +3651,6 @@ function convertToCamelCase(inputString) {
 
 	return camelCaseString;
 }
-
 function handleHashInUrl(){
 	// this function handles hash in url used to tab navigation
 	const hash = window.location.hash;
@@ -3360,179 +3666,79 @@ function handleHashInUrl(){
 	}
 }
 
-function show_scan_configuration(starting_path, out_of_scope_subdomains, excluded_paths, imported_subdomains) {
-	$('#modal_title').html('Scan Configuration');
-	$('#modal-content').empty();
-	var content = `
-	<div class="scan-config-modal">
-		<div class="starting-path mb-3">
-			<h5>Starting Path: <code>${starting_path || '/'}</code></h5>
-		</div>
-		<ul class="nav nav-tabs nav-bordered" role="tablist">
-			<li class="nav-item" role="presentation">
-				<a href="#outofscope" data-bs-toggle="tab" aria-expanded="true" class="nav-link active" role="tab">
-					Out of Scope Subdomains <span class="badge bg-secondary">${out_of_scope_subdomains.length}</span>
-				</a>
-			</li>
-			<li class="nav-item" role="presentation">
-				<a href="#imported" data-bs-toggle="tab" aria-expanded="false" class="nav-link" role="tab">
-					Imported Subdomains <span class="badge bg-secondary">${imported_subdomains.length}</span>
-				</a>
-			</li>
-			<li class="nav-item" role="presentation">
-				<a href="#excluded" data-bs-toggle="tab" aria-expanded="false" class="nav-link" role="tab">
-					Excluded Paths <span class="badge bg-secondary">${excluded_paths.length}</span>
-				</a>
-			</li>
-		</ul>
-		<div class="tab-content">
-			<div class="tab-pane fade show active" id="outofscope" role="tabpanel">
-				<ul class="config-list">
-					${out_of_scope_subdomains.map(domain => `<li><code>${domain}</code></li>`).join('')}
-				</ul>
-			</div>
-			<div class="tab-pane fade" id="imported" role="tabpanel">
-				<ul class="config-list">
-					${imported_subdomains.map(domain => `<li><code>${domain}</code></li>`).join('')}
-				</ul>
-			</div>
-			<div class="tab-pane fade" id="excluded" role="tabpanel">
-				<ul class="config-list">
-					${excluded_paths.map(path => `<li><code>${path}</code></li>`).join('')}
-				</ul>
-			</div>
-		</div>
-	</div>
-	`;
-	$('#modal-content').append(content);
-	$('#modal_dialog').modal('show');
+function showLLMModelSelectionModal(callback) {
+    $('#modal_dialog .modal-title').html('Select LLM Model');
+    $('#modal_dialog .modal-text').empty();
+    
+    // Get available models
+    fetch('/api/tool/ollama/')
+        .then(response => response.json())
+        .then(data => {
+            const models = data.models;
+            const selectedModel = data.selected_model;
+            
+            let modelOptions = '';
+            models.forEach(model => {
+                modelOptions += `
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="llm_model" 
+                            id="${model.name}" value="${model.name}" 
+                            ${model.name === selectedModel ? 'checked' : ''}>
+                        <label class="form-check-label" for="${model.name}">
+                            ${model.name} (${model.details.family})
+                        </label>
+                    </div>`;
+            });
+
+            $('#modal_dialog .modal-text').append(`
+                <div class="mb-3">
+                    <p>Select the LLM model to use for vulnerability analysis:</p>
+                    ${modelOptions}
+                </div>
+                <div class="mb-3 text-center">
+                    <button class="btn btn-primary float-end" type="submit" onclick="selectLLMModel()">
+                        Continue
+                    </button>
+                </div>
+            `);
+            
+            $('#modal_dialog').modal('show');
+        });
 }
 
-
-async function test_hackerone() {
-	const username = $("#username_hackerone");
-	const apiKey = $("#key_hackerone");
-	const fields = [username, apiKey];
-
-	const isValid = fields.every(field => field.val().trim().length > 0); 
-	fields.forEach(field => {
-		field.toggleClass("is-invalid", field.val().trim().length === 0);
-	});
-
-	if (!isValid) return;
-
-	try {
-		const result = await Swal.fire({
-			title: 'HackerOne Configuration',
-			text: 'This will test if your HackerOne API keys are working.',
-			icon: 'info',
-			showCancelButton: true,
-			confirmButtonText: 'Test my HackerOne API Key',
-			showLoaderOnConfirm: true,
-			preConfirm: async () => {
-			try {
-				const response = await fetch('testHackerone/', {
-				method: 'POST',
-				headers: {
-					"X-CSRFToken": getCookie("csrftoken"),
-					"Content-Type": "application/json"
-				},
-				body: JSON.stringify({
-					username: username.val().trim(),
-					api_key: apiKey.val().trim()
-				}),
-				});
-	
-				if (!response.ok) {
-				throw new Error('Network response was not ok');
-				}
-	
-				const data = await response.json();
-				return data;
-			} catch (error) {
-				Swal.showValidationMessage(`Request failed: ${error}`);
-			}
-			},
-			allowOutsideClick: () => !Swal.isLoading()
-		});
-
-		if (result.isConfirmed) {
-			const data = result.value;
-			const isWorking = data.status === 200;
-	
-			fields.forEach(field => {
-			field.toggleClass("is-valid", isWorking);
-			field.toggleClass("is-invalid", !isWorking);
-			});
-	
-			await Swal.fire({
-			title: isWorking ? 'Success' : 'Error',
-			text: isWorking
-				? 'Your HackerOne Credentials are working.'
-				: 'Your HackerOne Credentials are not working. Please check your username and/or API key.',
-			icon: isWorking ? 'success' : 'error'
-			});
-		}
-	} catch (error) {
-		console.error('Error:', error);
-		await Swal.fire({
-			title: 'Error',
-			text: 'An unexpected error occurred while testing the HackerOne API Key.',
-			icon: 'error'
-		});
-	}
-}
-
-function handleSyncBookmarkedProgramsSwal() {
-	Swal.fire({
-		title: 'Sync Bookmarked Programs',
-		html: `
-			<p>Are you sure you want to sync your bookmarked HackerOne programs?</p>
-			<p class="text-muted">This process will run in the background and may take some time.</p>
-		`,
-		icon: 'question',
-		showCancelButton: true,
-		confirmButtonText: 'Yes, start sync',
-		cancelButtonText: 'Cancel',
-		confirmButtonColor: '#3085d6',
-		cancelButtonColor: '#d33',
-	}).then((result) => {
-		if (result.isConfirmed) {
-			const currentProjectSlug = document.body.getAttribute('data-current-project');
-			fetch(`/api/hackerone-programs/sync_bookmarked?project_slug=${currentProjectSlug}`, {
-				method: 'GET',
-				headers: {
-					'Content-Type': 'application/json',
-					'X-CSRFToken': getCookie("csrftoken")
-				},
-			})
-			.then(response => {
-				if (!response.ok) {
-					throw new Error('Network response was not ok');
-				}
-				return response.json();
-			})
-			.then(() => {
-				Swal.fire({
-					title: 'Sync Process Initiated',
-					html: `
-						<p>The sync process for your bookmarked HackerOne programs has begun.</p>
-						<p>You will receive notifications about the progress and completion of the sync process.</p>
-					`,
-					icon: 'info',
-					confirmButtonText: 'Got it',
-					confirmButtonColor: '#3085d6',
-				});
-			})
-			.catch((error) => {
-				Swal.fire({
-					title: 'Sync Process Initiation Failed',
-					text: `There was an error starting the sync process: ${error.message}`,
-					icon: 'error',
-					confirmButtonText: 'OK',
-					confirmButtonColor: '#3085d6',
-				});
-			});
-		}
-	});
+function selectLLMModel() {
+    const selectedModel = $('input[name="llm_model"]:checked').val();
+    if (!selectedModel) {
+        Swal.fire({
+            title: 'Error',
+            text: 'Please select a model',
+            icon: 'error'
+        });
+        return;
+    }
+    
+    // Update selected model in database
+	const encoded_model = encodeURIComponent(selectedModel);
+    fetch(`/api/tool/ollama/${encoded_model}/`, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': getCookie('csrftoken')
+        },
+        body: JSON.stringify({ model: selectedModel })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.status) {
+            $('#modal_dialog').modal('hide');
+            // Continue with scan
+            startScan();
+        } else {
+            Swal.fire({
+                title: 'Error',
+                text: 'Unable to set selected model',
+                icon: 'error'
+            });
+        }
+    });
 }
